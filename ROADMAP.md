@@ -21,7 +21,7 @@ This roadmap tracks the planned evolution of **`ai-multi-agent-rd-framework`** w
 - [x] Unified zero-dependency `ai-rd` CLI (`init`, `verify`, `doctor`, `upgrade`) runnable via `npx github:boge-si/ai-multi-agent-rd-framework`
 - [x] Three governance tiers (`enterprise`, `standard`, `lite`) and five thin-bridge IDE adapters (`claude`, `codex`, `cursor`, `copilot`, `gemini`)
 - [x] Bilingual (`en` / `zh`) initialization, idempotent `AGENTS.md` append, and safe `upgrade` protecting user rules/boards/specs
-- [x] Harness `--github` Actions PR annotations & 36-test `node:test` positive/negative regression suite
+- [x] Harness `--github` Actions PR annotations & 38-test `node:test` positive/negative regression suite
 - [x] Cross-platform GitHub Actions CI (`ubuntu-latest` + `windows-latest` × Node `18/20/22`)
 - [x] 100% GitHub community health files (`CONTRIBUTING`, `CODE_OF_CONDUCT`, `SECURITY`, `CHANGELOG`, `ROADMAP`, Issue Forms, PR Template)
 - [x] International bilingual `README.md` / `README.zh-CN.md` + `BUGFIX-2026-EXAMPLE-01` reference example

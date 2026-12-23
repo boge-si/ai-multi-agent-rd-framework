@@ -309,10 +309,11 @@ function buildFreshAgentsMd(vars, tier, lang) {
 }
 
 /**
- * Scan line-by-line while skipping fenced code blocks (``` / ~~~).
+ * Scan line-by-line while skipping CommonMark fenced code blocks (0-3 leading spaces + ``` / ~~~).
  * Returns exact [start, end) character offsets in `content` ONLY when both
- * MANAGED_BEGIN_MARKER and MANAGED_END_MARKER appear as standalone lines
- * (no other non-whitespace characters on the line) outside code fences.
+ * MANAGED_BEGIN_MARKER and MANAGED_END_MARKER appear strictly at column 0
+ * (zero leading spaces, zero leading tabs, zero trailing characters other than optional \r)
+ * outside fenced code blocks, automatically excluding indented code blocks and blockquotes.
  */
 export function findManagedFenceSpan(content) {
   let offset = 0;
@@ -332,12 +333,11 @@ export function findManagedFenceSpan(content) {
       nextOffset = lineEnd + 1;
     }
 
-    let lineBody = content.slice(lineStart, lineEnd);
-    if (lineBody.endsWith('\r')) {
-      lineBody = lineBody.slice(0, -1);
-    }
+    const rawLine = content.slice(lineStart, lineEnd);
+    const cleanLine = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
 
-    const fenceMatch = lineBody.match(/^\s*(`{3,}|~{3,})/);
+    // CommonMark fenced code block: at most 3 leading spaces (4+ spaces or Tab is an indented code block)
+    const fenceMatch = cleanLine.match(/^[ ]{0,3}(`{3,}|~{3,})/);
     if (fenceMatch) {
       const marker = fenceMatch[1];
       if (!inFence) {
@@ -347,7 +347,7 @@ export function findManagedFenceSpan(content) {
       } else if (
         marker[0] === fenceChar &&
         marker.length >= fenceLen &&
-        /^\s*(`{3,}|~{3,})\s*$/.test(lineBody)
+        /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.test(cleanLine)
       ) {
         inFence = false;
       }
@@ -356,10 +356,9 @@ export function findManagedFenceSpan(content) {
     }
 
     if (!inFence) {
-      const trimmed = lineBody.trim();
-      if (beginStart === -1 && trimmed === MANAGED_BEGIN_MARKER) {
+      if (beginStart === -1 && cleanLine === MANAGED_BEGIN_MARKER) {
         beginStart = lineStart;
-      } else if (beginStart !== -1 && trimmed === MANAGED_END_MARKER) {
+      } else if (beginStart !== -1 && cleanLine === MANAGED_END_MARKER) {
         return { start: beginStart, end: nextOffset };
       }
     }
@@ -377,7 +376,7 @@ function hasLegacyV10HeadingOutsideFence(content) {
   let fenceLen = 0;
 
   for (const line of lines) {
-    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})/);
     if (fenceMatch) {
       const marker = fenceMatch[1];
       if (!inFence) {
@@ -387,7 +386,7 @@ function hasLegacyV10HeadingOutsideFence(content) {
       } else if (
         marker[0] === fenceChar &&
         marker.length >= fenceLen &&
-        /^\s*(`{3,}|~{3,})\s*$/.test(line)
+        /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.test(line)
       ) {
         inFence = false;
       }
@@ -413,16 +412,16 @@ function appendManagedBlockVerbatim(existingText, managedBlock) {
 }
 
 function mergeAgentsForInit(existingText, managedBlock, options = {}) {
-  const { force = false, tierOrLangChanged = false, freshAgentsMd = null, legacyFullV10 = null } = options;
+  const { force = false, freshAgentsMd = null, legacyFullV10 = null } = options;
   const span = findManagedFenceSpan(existingText);
   if (span) {
-    if (force && tierOrLangChanged) {
+    if (force) {
       const updated = existingText.slice(0, span.start) + managedBlock + existingText.slice(span.end);
       if (normalizeLF(updated) === normalizeLF(existingText)) {
         return { action: 'SKIP (AGENTS.md managed block already up to date)', content: existingText };
       }
       return {
-        action: 'UPDATE (AGENTS.md managed block refreshed for tier/lang; user content preserved)',
+        action: 'UPDATE (AGENTS.md managed block refreshed for target tier/lang; user content preserved)',
         content: updated,
       };
     }
@@ -430,7 +429,7 @@ function mergeAgentsForInit(existingText, managedBlock, options = {}) {
   }
 
   if (hasLegacyV10HeadingOutsideFence(existingText)) {
-    if (force && tierOrLangChanged) {
+    if (force) {
       if (legacyFullV10 && freshAgentsMd && normalizeLF(existingText).trim() === normalizeLF(legacyFullV10).trim()) {
         return {
           action: 'UPDATE (upgraded unmodified V1.0 AGENTS.md to managed block)',
@@ -1178,9 +1177,6 @@ export function runInitCommand(argv, defaults = {}) {
   const pendingWrites = [];
   const managedFileHashes = {};
   const updatedManagedContents = new Map();
-  const tierOrLangChanged = Boolean(
-    existingMeta && (tier !== existingMeta.tier || lang !== existingMeta.lang)
-  );
   const orderedPlan = [
     ...plan.filter((item) => item.rel !== 'scripts/harness/harness.config.json'),
     ...plan.filter((item) => item.rel === 'scripts/harness/harness.config.json'),
@@ -1195,21 +1191,20 @@ export function runInitCommand(argv, defaults = {}) {
       const existingText = fs.readFileSync(item.destAbs, 'utf8');
       const merged = mergeAgentsForInit(existingText, item.managedBlock, {
         force: opts.force,
-        tierOrLangChanged,
         freshAgentsMd: item.content,
         legacyFullV10: item.legacyFullV10,
       });
       action = merged.action;
       finalContent = merged.content;
     } else if (exists && item.rel === 'scripts/harness/harness.config.json') {
-      if (opts.force && (tierOrLangChanged || updatedManagedContents.size > 0)) {
+      if (opts.force) {
         try {
           const currentJson = fs.readFileSync(item.destAbs, 'utf8');
           const syncedJson = syncHarnessConfigLossless(currentJson, {
             tier,
             lang,
-            syncTierAndLang: tierOrLangChanged,
-            explicitLang: Boolean(existingMeta && lang !== existingMeta.lang),
+            syncTierAndLang: true,
+            explicitLang: true,
             updatedManagedContents,
           });
           if (normalizeLF(syncedJson) === normalizeLF(currentJson)) {
@@ -1254,17 +1249,40 @@ export function runInitCommand(argv, defaults = {}) {
 
   const metaPath = path.join(targetRoot, METADATA_FILENAME);
   const nowIso = new Date().toISOString();
-  const metadata = {
-    schemaVersion: '1.0',
-    frameworkVersion: FRAMEWORK_VERSION,
-    installedAt: existingMeta?.installedAt || nowIso,
-    updatedAt: nowIso,
-    tier,
-    lang,
-    ides,
-    vars,
-    managedFileHashes,
-  };
+  const hasConflictSkip = actions.some((a) => a.action.startsWith('CONFLICT_SKIP'));
+
+  // When !force hits core-template conflicts on an existing installation, keep metadata honest
+  // with what is actually active on disk (never overwrite tier/lang/vars with unapplied options).
+  let metadata;
+  let preserveExistingMetaOnConflict = false;
+  if (existingMeta && !opts.force && hasConflictSkip) {
+    preserveExistingMetaOnConflict = true;
+    const mergedIdes = [...new Set([...(Array.isArray(existingMeta.ides) ? existingMeta.ides : []), ...ides])];
+    const mergedHashes = { ...(existingMeta.managedFileHashes || {}) };
+    for (const a of actions) {
+      if (a.action === 'CREATE' && managedFileHashes[a.rel]) {
+        mergedHashes[a.rel] = managedFileHashes[a.rel];
+      }
+    }
+    metadata = {
+      ...existingMeta,
+      updatedAt: pendingWrites.length > 0 ? nowIso : existingMeta.updatedAt || nowIso,
+      ides: mergedIdes,
+      managedFileHashes: mergedHashes,
+    };
+  } else {
+    metadata = {
+      schemaVersion: '1.0',
+      frameworkVersion: FRAMEWORK_VERSION,
+      installedAt: existingMeta?.installedAt || nowIso,
+      updatedAt: nowIso,
+      tier,
+      lang,
+      ides,
+      vars,
+      managedFileHashes,
+    };
+  }
 
   // === CONTROLLED DISK WRITE PHASE (ONLY WHEN PRE-FLIGHT 100% PASSED AND !dryRun) ===
   if (!opts.dryRun) {
@@ -1274,7 +1292,9 @@ export function runInitCommand(argv, defaults = {}) {
         fs.mkdirSync(path.dirname(writeOp.destAbs), { recursive: true });
         fs.writeFileSync(writeOp.destAbs, writeOp.content, 'utf8');
       }
-      fs.writeFileSync(metaPath, JSON.stringify(metadata, null, 2) + '\n', 'utf8');
+      if (!preserveExistingMetaOnConflict || pendingWrites.length > 0) {
+        fs.writeFileSync(metaPath, JSON.stringify(metadata, null, 2) + '\n', 'utf8');
+      }
     } catch (err) {
       process.stderr.write(`[INIT ERROR] Failed while writing files: ${err.message}\n`);
       return 2;

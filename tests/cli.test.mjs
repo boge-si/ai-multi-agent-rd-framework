@@ -67,7 +67,7 @@ function countStandaloneLines(text, targetLine) {
   return text
     .replace(/\r\n/g, '\n')
     .split('\n')
-    .filter((l) => l.trim() === targetLine).length;
+    .filter((l) => l === targetLine).length;
 }
 
 function assertZeroPlaceholders(targetDir) {
@@ -711,6 +711,138 @@ test('[BR-CORE-004 / AC-006 / AC-007] upgrade refreshes sha256-locked managed fi
     assert.equal(managedBlock.includes('`enterprise`'), false, 'Old enterprise tier marker must be replaced');
     assert.equal(managedBlock.includes('企业级预设'), false, 'Old Chinese enterprise copy must be replaced');
 
+    assert.equal(runCli(['verify', '--target', target]).status, 0);
+    assert.equal(runCli(['doctor', '--target', target]).status, 0);
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-004 / AC-007] Indented code blocks (4 spaces & Tab) with managed markers in AGENTS.md are never mistaken for real column-0 fence span', () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-indented-code-'));
+  try {
+    const userContent = [
+      '# Custom AGENTS.md with Indented Code Block Examples',
+      '',
+      '4-space indented example:',
+      '',
+      '    <!-- ai-rd-framework:managed:begin -->',
+      '    User 4-space indented example body — DO NOT MODIFY',
+      '    <!-- ai-rd-framework:managed:end -->',
+      '',
+      'Tab indented example:',
+      '',
+      '\t<!-- ai-rd-framework:managed:begin -->',
+      '\tUser Tab indented example body — DO NOT MODIFY',
+      '\t<!-- ai-rd-framework:managed:end -->',
+      '',
+      'Normal paragraph after examples.',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(target, 'AGENTS.md'), userContent, 'utf8');
+
+    // 1. init appends column-0 managed block while preserving indented examples byte-for-byte
+    assert.equal(runCli(['init', '--target', target, '--lang', 'en', '--ide', 'all']).status, 0);
+    const afterInit = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+    assert.ok(afterInit.startsWith(userContent), 'Indented examples must be preserved byte-for-byte on init');
+    assert.equal(countStandaloneLines(afterInit, '<!-- ai-rd-framework:managed:begin -->'), 1);
+    assert.equal(countStandaloneLines(afterInit, '<!-- ai-rd-framework:managed:end -->'), 1);
+
+    // 2. normal upgrade keeps indented examples untouched
+    assert.equal(runCli(['upgrade', '--target', target]).status, 0);
+    const afterNormalUpgrade = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+    assert.equal(afterNormalUpgrade, afterInit, 'Normal upgrade should be byte-identical');
+
+    // 3. upgrade --lang zh --force refreshes ONLY column-0 block, preserving indented examples verbatim
+    assert.equal(runCli(['upgrade', '--target', target, '--lang', 'zh', '--force']).status, 0);
+    const afterZhUpgrade = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+    assert.ok(afterZhUpgrade.startsWith(userContent), 'Indented examples must stay byte-identical after upgrade --lang zh --force');
+    assert.equal(countStandaloneLines(afterZhUpgrade, '<!-- ai-rd-framework:managed:begin -->'), 1);
+    assert.equal(countStandaloneLines(afterZhUpgrade, '<!-- ai-rd-framework:managed:end -->'), 1);
+    assert.match(afterZhUpgrade, /^## 多智能体协同研发框架入口（V1\.1\.0）$/m);
+
+    assert.equal(runCli(['verify', '--target', target]).status, 0);
+    assert.equal(runCli(['doctor', '--target', target]).status, 0);
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-004 / BR-CORE-005 / AC-006 / AC-007] Bidirectional conflict-retry (lite/en <-> enterprise/zh without --force then with --force) keeps all 4 files 100% synced', () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-bidir-retry-'));
+  try {
+    const metaAbs = path.join(target, '.ai-rd-framework.json');
+    const teamAbs = path.join(target, 'docs', 'governance', 'TEAM.md');
+    const agentsAbs = path.join(target, 'AGENTS.md');
+    const cfgAbs = path.join(target, 'scripts', 'harness', 'harness.config.json');
+
+    // Step 1: Initial lite/en
+    assert.equal(runCli(['init', '--target', target, '--tier', 'lite', '--lang', 'en', '--ide', 'all']).status, 0);
+
+    // Step 2: Attempt enterprise/zh WITHOUT --force -> conflicts skipped, metadata stays honest (lite/en)
+    const noForceUp = runCli(['init', '--target', target, '--tier', 'enterprise', '--lang', 'zh', '--ide', 'all']);
+    assert.equal(noForceUp.status, 0);
+    assert.match(noForceUp.stdout, /CONFLICT_SKIP/);
+    const metaAfterNoForce = JSON.parse(fs.readFileSync(metaAbs, 'utf8'));
+    assert.equal(metaAfterNoForce.tier, 'lite', 'Metadata tier must remain lite when conflicts skipped without --force');
+    assert.equal(metaAfterNoForce.lang, 'en', 'Metadata lang must remain en when conflicts skipped without --force');
+
+    // Step 3: Retry enterprise/zh WITH --force -> all 4 files sync to enterprise/zh
+    assert.equal(
+      runCli(['init', '--target', target, '--tier', 'enterprise', '--lang', 'zh', '--ide', 'all', '--force']).status,
+      0
+    );
+    const metaEnt = JSON.parse(fs.readFileSync(metaAbs, 'utf8'));
+    const cfgEnt = JSON.parse(fs.readFileSync(cfgAbs, 'utf8'));
+    const teamEnt = fs.readFileSync(teamAbs, 'utf8');
+    const agentsEnt = fs.readFileSync(agentsAbs, 'utf8');
+    assert.equal(metaEnt.tier, 'enterprise');
+    assert.equal(metaEnt.lang, 'zh');
+    assert.equal(cfgEnt.frameworkTier, 'enterprise');
+    assert.equal(cfgEnt.frameworkLang, 'zh');
+    assert.equal(cfgEnt.protectedReferenceFiles.length, 3);
+    assert.match(teamEnt, /企业级预设（enterprise）/);
+    assert.match(agentsEnt, /^## 多智能体协同研发框架入口（V1\.1\.0）$/m);
+    assert.match(agentsEnt, /治理分级预设：`enterprise`.*语言：`zh`/);
+    assert.equal(runCli(['verify', '--target', target]).status, 0);
+    assert.equal(runCli(['doctor', '--target', target]).status, 0);
+
+    // Harden TEAM.md to sha256 mode before switching back
+    const teamEntHash = crypto
+      .createHash('sha256')
+      .update(teamEnt.replace(/\r\n/g, '\n'), 'utf8')
+      .digest('hex');
+    cfgEnt.protectedReferenceFiles = cfgEnt.protectedReferenceFiles.map((e) =>
+      e.path === 'docs/governance/TEAM.md' ? { ...e, mode: 'sha256', sha256: teamEntHash } : e
+    );
+    fs.writeFileSync(cfgAbs, JSON.stringify(cfgEnt, null, 2) + '\n', 'utf8');
+
+    // Step 4: Reverse attempt lite/en WITHOUT --force -> metadata stays enterprise/zh
+    const noForceDown = runCli(['init', '--target', target, '--tier', 'lite', '--lang', 'en', '--ide', 'all']);
+    assert.equal(noForceDown.status, 0);
+    assert.match(noForceDown.stdout, /CONFLICT_SKIP/);
+    const metaAfterNoForceDown = JSON.parse(fs.readFileSync(metaAbs, 'utf8'));
+    assert.equal(metaAfterNoForceDown.tier, 'enterprise');
+    assert.equal(metaAfterNoForceDown.lang, 'zh');
+
+    // Step 5: Reverse retry lite/en WITH --force -> all 4 files sync cleanly back to lite/en
+    assert.equal(
+      runCli(['init', '--target', target, '--tier', 'lite', '--lang', 'en', '--ide', 'all', '--force']).status,
+      0
+    );
+    const metaLite = JSON.parse(fs.readFileSync(metaAbs, 'utf8'));
+    const cfgLite = JSON.parse(fs.readFileSync(cfgAbs, 'utf8'));
+    const teamLite = fs.readFileSync(teamAbs, 'utf8');
+    const agentsLite = fs.readFileSync(agentsAbs, 'utf8');
+    assert.equal(metaLite.tier, 'lite');
+    assert.equal(metaLite.lang, 'en');
+    assert.equal(cfgLite.frameworkTier, 'lite');
+    assert.equal(cfgLite.frameworkLang, 'en');
+    assert.equal(cfgLite.protectedReferenceFiles.length, 1);
+    assert.match(teamLite, /Lite Tier/);
+    assert.match(agentsLite, /^## AI Multi-Agent R&D Framework Entry \(v1\.1\.0\)$/m);
+    assert.match(agentsLite, /Governance Profile: `lite`.*Language: `en`/);
+    assert.equal(agentsLite.includes('多智能体协同研发框架入口'), false);
     assert.equal(runCli(['verify', '--target', target]).status, 0);
     assert.equal(runCli(['doctor', '--target', target]).status, 0);
   } finally {

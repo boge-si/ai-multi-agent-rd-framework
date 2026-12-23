@@ -87,7 +87,7 @@ npx github:boge-si/ai-multi-agent-rd-framework doctor --target .
 克隆本仓库后，只需 5 分钟即可亲手验证门禁会真实拦截违规并在修复后转绿：
 
 ```bash
-# 1. 克隆仓库并验证基线 4/4 Gates 全绿 + 36 条零依赖单测全通过
+# 1. 克隆仓库并验证基线 4/4 Gates 全绿 + 38 条零依赖单测全通过
 git clone https://github.com/boge-si/ai-multi-agent-rd-framework.git
 cd ai-multi-agent-rd-framework
 npm run verify
@@ -170,7 +170,7 @@ flowchart LR
 | **单一规则库 & 看板** | [`docs/business-rules/INDEX.md`](docs/business-rules/INDEX.md) · [`CORE.md`](docs/business-rules/modules/CORE.md) · [`CHANGELOG.md`](docs/business-rules/CHANGELOG.md)<br>[`MILESTONES.md`](docs/pm/MILESTONES.md) · [`PROJECT_BOARD.md`](docs/pm/PROJECT_BOARD.md) · [`BOT_WORKLOAD.md`](docs/pm/BOT_WORKLOAD.md) | `BR-CORE-001`~`005` 已确认规则、`§6` 已知生产风险备查台账与 M0–M4 实时三看板 |
 | **Spec 标杆 & 实战自举** | [`REQ-2026-EXAMPLE-01`](specs/_examples/REQ-2026-EXAMPLE-01/spec.md)（新功能样板）<br>[`BUGFIX-2026-EXAMPLE-01`](specs/_examples/BUGFIX-2026-EXAMPLE-01/spec.md)（缺陷修复 Fail-before-fix 样板）<br>[`REQ-2026-001`](specs/REQ-2026-001/spec.md)（V1.1 正式自举四件套） | 覆盖新功能、缺陷修复与仓库自身 V1.1 工程化升级的完整 Gate 4 四件套闭环 |
 | **跨 Agent 共享技能** | [`spec-review`](skills/spec-review/SKILL.md) · [`code-review`](skills/code-review/SKILL.md)<br>[`testcase-and-verify`](skills/testcase-and-verify/SKILL.md) · [`bug-repro-fix`](skills/bug-repro-fix/SKILL.md) | 4 个零业务规则正文复制、可直接供各 AI Agent 加载执行的标准研发技能 |
-| **统一 CLI、门禁与测试** | [`bin/ai-rd.mjs`](bin/ai-rd.mjs) · [`scripts/init-project.mjs`](scripts/init-project.mjs)<br>[`check-governance-and-specs.mjs`](scripts/harness/check-governance-and-specs.mjs) · [`harness.config.json`](scripts/harness/harness.config.json) · [`README.md`](scripts/harness/README.md)<br>[`tests/harness.test.mjs`](tests/harness.test.mjs) · [`tests/cli.test.mjs`](tests/cli.test.mjs) | 零依赖统一 CLI（5 IDE 桥接 / 3 级预设 / 安全升级）、4 道只读门禁与 36 条自动化单测 |
+| **统一 CLI、门禁与测试** | [`bin/ai-rd.mjs`](bin/ai-rd.mjs) · [`scripts/init-project.mjs`](scripts/init-project.mjs)<br>[`check-governance-and-specs.mjs`](scripts/harness/check-governance-and-specs.mjs) · [`harness.config.json`](scripts/harness/harness.config.json) · [`README.md`](scripts/harness/README.md)<br>[`tests/harness.test.mjs`](tests/harness.test.mjs) · [`tests/cli.test.mjs`](tests/cli.test.mjs) | 零依赖统一 CLI（5 IDE 桥接 / 3 级预设 / 安全升级）、4 道只读门禁与 38 条自动化单测 |
 | **开源社区与治理文档** | [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)<br>[`SECURITY.md`](SECURITY.md) · [`CHANGELOG.md`](CHANGELOG.md) · [`ROADMAP.md`](ROADMAP.md) | 贡献规范、行为准则、安全漏洞上报策略、版本变更日志与演进路线图 |
 
 ---
