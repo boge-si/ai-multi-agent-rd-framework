@@ -30,7 +30,7 @@
    - `scripts/init-project.mjs` 转发到 `runInitCommand()`，保持 V1.0 参数与中文默认变量 100% 向后兼容；
    - `scripts/cli/core.mjs` 内置中英双语默认变量表、三级预设（`enterprise` / `standard` / `lite`）、五种 IDE 薄桥接生成器（`CLAUDE.md`、`AGENTS.md`、`.cursor/rules/ai-rd-governance.mdc`、`.github/copilot-instructions.md`、`GEMINI.md`）、用户资产保护白名单与 LF 归一化 SHA-256 托管文件哈希记录（`.ai-rd-framework.json`）。
 3. **自动化回归与 CI 层（`tests/*.test.mjs` + `.github/workflows/ci.yml`）**：
-   - `tests/harness.test.mjs`（14 条）与 `tests/cli.test.mjs`（8 条），共 22 条纯 `node:test` 独立隔离沙箱用例；
+   - `tests/harness.test.mjs`（17 条）与 `tests/cli.test.mjs`（19 条），共 36 条纯 `node:test` 独立隔离沙箱用例；
    - `.github/workflows/ci.yml` 在 `ubuntu-latest` 与 `windows-latest` × Node `18/20/22` 矩阵上执行 `npm run verify -- --github`、`npm test` 与隔离临时目录 CLI 冒烟。
 
 ---
@@ -39,7 +39,7 @@
 
 | 命令 | 参数契约 | 退出码语义 |
 | --- | --- | --- |
-| `ai-rd init` | `[--target <dir>] [--tier enterprise\|standard\|lite] [--ide claude,codex,cursor,copilot,gemini\|all] [--lang en\|zh] [--project-name <name>] [--config <vars.json>] [--set KEY=VALUE] [--dry-run] [--force]` | `0` 成功，`1` 占位符残留，`2` 参数/配置错误 |
+| `ai-rd init` | `[--target <dir>] [--tier enterprise\|standard\|lite] [--ide claude,codex,cursor,copilot,gemini\|all] [--lang en\|zh] [--project-name <name>] [--config <vars.json>] [--set KEY=VALUE] [--dry-run] [--force]` | `0` 成功，`2` 参数/配置/非目录目标/损坏元数据/预检未解析占位符错误（零写盘） |
 | `ai-rd verify` | `[--target <dir>] [--config <path>] [--spec <dir>] [--json] [--github]` | 透传 Harness `0 / 1 / 2` |
 | `ai-rd doctor` | `[--target <dir>] [--json]` | `0` 健康，`1` 存在缺失或门禁失败，`2` 参数错误 |
 | `ai-rd upgrade` | `[--target <dir>] [--tier <...>] [--ide <...>] [--lang <...>] [--dry-run] [--force]` | `0` 成功，`2` 目标或元数据异常 |
@@ -52,7 +52,8 @@
 | --- | --- | :---: | --- |
 | 包与 CLI | `package.json`、`bin/ai-rd.mjs`、`scripts/cli/core.mjs`、`scripts/init-project.mjs` | 新增 / 修改 | 零依赖 `npx` CLI、三级预设、五 IDE 桥接、安全升级与 V1.0 兼容入口 |
 | Harness 增强 | `scripts/harness/check-governance-and-specs.mjs`、`scripts/harness/harness.config.json`、`scripts/harness/README.md` | 修改 | 新增 `--github` PR 注解与可编程导出，保持纯只读零子进程 |
-| 单测与 CI | `tests/harness.test.mjs`、`tests/cli.test.mjs`、`.github/workflows/ci.yml` | 新增 | 22 条 `node:test` 正反向回归用例与跨平台 CI 矩阵 |
+| 单测与 CI | `tests/harness.test.mjs`、`tests/cli.test.mjs`、`.github/workflows/ci.yml` | 新增 | 36 条 `node:test` 正反向回归用例（含目录+文件字节快照）与跨平台 CI 矩阵 |
+| 治理标准与技能 | `docs/governance/standards/testing.md`、`skills/testcase-and-verify/SKILL.md` 及对应 `starter-templates/` 镜像 | 修改 | 澄清同仓自举冻结代码 Commit SHA 与纯交付证据/看板提交 HEAD SHA 契约 |
 | 社区健康度 | `CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`SECURITY.md`、`CHANGELOG.md`、`ROADMAP.md`、`.github/ISSUE_TEMPLATE/*.yml`、`.github/PULL_REQUEST_TEMPLATE.md` | 新增 | GitHub 100% 社区健康标准全套文件 |
 | 双语文档与样板 | `README.md`、`README.zh-CN.md`、`specs/_examples/BUGFIX-2026-EXAMPLE-01/*.md` | 修改 / 新增 | 英文主首页、简体中文首页与 Fail-before-fix 缺陷修复四件套样板 |
 | 自举治理与四件套 | `docs/business-rules/{INDEX,CHANGELOG,modules/CORE}.md`、`docs/pm/{MILESTONES,PROJECT_BOARD,BOT_WORKLOAD}.md`、`specs/REQ-2026-001/*.md` | 修改 / 新增 | `BR-CORE-003~005` 入库、三看板刷新与正式四件套 |
