@@ -11,7 +11,7 @@
 | **关联 Spec / Plan** | [`spec.md`](spec.md) / [`plan.md`](plan.md)（`REQ-2026-001`） |
 | **工作分支名** | `feat/req-2026-001-v1.1-oss-upgrade`（Pull Request `#1`） |
 | **基线 Commit 完整 SHA** | `b29853dfeffdbd069d432e9a4444fe982ae4b61a` |
-| **被审 Commit 完整 SHA** | `d8b485f302a32cb27ec8d7dbdf47d0fb4a8b2e78`（V1.1 功能代码与单测冻结提交） |
+| **被审 Commit 完整 SHA** | `6fe0d0c7fd3dbe0200b072e1dc382728fbab3c4e`（V1.1 功能代码与 Windows Node 18/20 单测兼容修复冻结提交） |
 | **本地自测执行环境** | `OS: Windows ｜ Runtime: Node.js v26.5.0 ｜ Zero external dependencies` |
 | **代码作者** | `TechLead-Agent` |
 | **独立评审人（Reviewer）** | `Reviewer-Agent`（待阶段 B 独立审查签字） |
