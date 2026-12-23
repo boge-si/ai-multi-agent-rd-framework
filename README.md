@@ -67,7 +67,7 @@ npx github:boge-si/ai-multi-agent-rd-framework verify --target .
 npx github:boge-si/ai-multi-agent-rd-framework doctor --target .
 ```
 
-> Existing `AGENTS.md` files are **never overwritten**: `init` preserves 100% of your original engineering rules verbatim and appends the framework entry idempotently. Later, run `ai-rd upgrade --dry-run` and `ai-rd upgrade` to update core governance templates while keeping `docs/business-rules/modules/*`, `docs/pm/*`, and `specs/REQ-*` 100% untouched.
+> Existing `AGENTS.md` files are **never overwritten**: `init` preserves 100% of your original engineering rules verbatim and appends a cleanly delimited managed block (`<!-- ai-rd-framework:managed:begin -->` ... `<!-- ai-rd-framework:managed:end -->`) idempotently. Note on `--lang en|zh`: this flag controls default variable values, all 5 generated IDE bridge files (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/ai-rd-governance.mdc`, `.github/copilot-instructions.md`, `GEMINI.md`), the Harness disclaimer, and the `TEAM.md` governance tier banner (core deep governance handbook templates currently ship in canonical Chinese; full English handbook editions are tracked in [`ROADMAP.md`](ROADMAP.md)). Later, run `ai-rd upgrade --dry-run` and `ai-rd upgrade` to update core governance templates while keeping `docs/business-rules/modules/*`, `docs/pm/*`, and `specs/REQ-*` 100% untouched.
 
 ### CLI Command Reference
 

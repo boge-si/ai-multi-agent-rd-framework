@@ -37,7 +37,7 @@ jobs:
       - name: Run CLI end-to-end smoke test in isolated temp directory
         shell: bash
         run: |
-          SMOKE_DIR="${RUNNER_TEMP}/ai-rd-smoke-${MATRIX_OS:-runner}-node-${{ matrix.node-version }}"
+          SMOKE_DIR="${RUNNER_TEMP}/ai-rd-smoke-${{ matrix.os }}-node-${{ matrix.node-version }}"
           rm -rf "${SMOKE_DIR}"
           node bin/ai-rd.mjs init --target "${SMOKE_DIR}" --ide all --tier enterprise --lang en --project-name "CI Smoke Project"
           node bin/ai-rd.mjs verify --target "${SMOKE_DIR}" --github

@@ -69,7 +69,7 @@ npx github:boge-si/ai-multi-agent-rd-framework verify --target .
 npx github:boge-si/ai-multi-agent-rd-framework doctor --target .
 ```
 
-> **存量仓库保护承诺（`BR-CORE-004`）**：若目标目录已有 `AGENTS.md`，`init` 会 100% 保留原文并在末尾幂等追加框架入口；后续升级框架时执行 `ai-rd upgrade --dry-run` 与 `ai-rd upgrade`，系统**永远保护**用户自定义的 `docs/business-rules/modules/*`、`docs/pm/*`、`specs/REQ-*` 与 `harness.config.json`。
+> **存量仓库保护与 `--lang` 范围说明（`BR-CORE-004`）**：若目标目录已有 `AGENTS.md`，`init` 会 100% 保留原文并在末尾通过成对受管标记（`<!-- ai-rd-framework:managed:begin -->` ... `<!-- ai-rd-framework:managed:end -->`）幂等追加框架入口；`--lang en|zh` 控制默认变量字典、全部 5 类 AI 工具桥接入口文案、`harness.config.json` 免责声明与 `TEAM.md` 治理分级横幅语言（核心深度治理细则模板当前提供中文母版，完整英文治理模板列入 [`ROADMAP.md`](ROADMAP.md)）。后续升级执行 `ai-rd upgrade --dry-run` 与 `ai-rd upgrade`，系统**永远保护**用户自定义的 `docs/business-rules/modules/*`、`docs/pm/*`、`specs/REQ-*` 绝不覆盖（仅在显式变更 `--tier`/`--lang` 时对 `harness.config.json` 做无损字段级同步）。
 
 ### 统一 CLI 子命令速查
 

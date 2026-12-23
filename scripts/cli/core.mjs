@@ -24,6 +24,10 @@ export const SUPPORTED_TIERS = Object.freeze(['enterprise', 'standard', 'lite'])
 export const SUPPORTED_IDES = Object.freeze(['claude', 'codex', 'cursor', 'copilot', 'gemini']);
 export const SUPPORTED_LANGS = Object.freeze(['en', 'zh']);
 
+export const MANAGED_BEGIN_MARKER = '<!-- ai-rd-framework:managed:begin -->';
+export const MANAGED_END_MARKER = '<!-- ai-rd-framework:managed:end -->';
+const LEGACY_V10_AGENTS_HEADING_RE = /^## 多智能体协同研发框架入口（V1\.0）\s*$/m;
+
 const TODAY = new Date().toISOString().slice(0, 10);
 
 export const ZH_DEFAULT_VARS = Object.freeze({
@@ -72,12 +76,6 @@ export const EN_DEFAULT_VARS = Object.freeze({
   INIT_DATE: TODAY,
 });
 
-const FRAMEWORK_ENTRY_MARKERS = [
-  '## 多智能体协同研发框架入口（V1.0）',
-  '## 多智能体协同研发框架入口（V1.1）',
-  '## AI Multi-Agent R&D Framework Entry',
-];
-
 const TIER_DESCRIPTIONS = {
   enterprise: {
     en: 'Enterprise Tier — Full 6 production redlines, mandatory dual-stage independent review (Stage A/B), strict QA assertion audit, and all 3 core governance files protected.',
@@ -93,6 +91,12 @@ const TIER_DESCRIPTIONS = {
   },
 };
 
+const FRAMEWORK_DEFAULT_PROTECTED_PATHS = [
+  'AGENTS.md',
+  'docs/governance/TEAM.md',
+  'docs/governance/RACI.md',
+];
+
 export function toPosix(p) {
   return p.split(path.sep).join('/');
 }
@@ -103,6 +107,29 @@ export function normalizeLF(text) {
 
 export function sha256LF(text) {
   return crypto.createHash('sha256').update(normalizeLF(text), 'utf8').digest('hex');
+}
+
+/**
+ * Strict CLI option value reader: prevents missing-value options from swallowing
+ * subsequent flags such as --dry-run or --force.
+ */
+export function readOptionValue(argv, index, flagName) {
+  if (index + 1 >= argv.length) {
+    throw new Error(`Missing value for ${flagName}`);
+  }
+  const next = argv[index + 1];
+  if (!next || next.startsWith('-')) {
+    throw new Error(`Missing value for ${flagName} (unexpected option '${next}')`);
+  }
+  return next;
+}
+
+function readEqualsOptionValue(token, flagName) {
+  const val = token.slice(`${flagName}=`.length);
+  if (!val) {
+    throw new Error(`Empty value for ${flagName}=`);
+  }
+  return val;
 }
 
 function walkFiles(dir) {
@@ -133,14 +160,14 @@ export function replacePlaceholders(content, vars) {
   });
 }
 
-export function isUserProtectedAsset(relPath, mode = 'init') {
+export function isUserProtectedAsset(relPath) {
   const rel = toPosix(relPath);
   if (rel.startsWith('docs/business-rules/modules/')) return true;
   if (rel === 'docs/business-rules/INDEX.md') return true;
   if (rel === 'docs/business-rules/CHANGELOG.md') return true;
   if (rel.startsWith('docs/pm/')) return true;
   if (/^specs\/(?:REQ|BUG)-[^/]+\//.test(rel)) return true;
-  if (mode === 'upgrade' && rel === 'scripts/harness/harness.config.json') return true;
+  if (rel === 'scripts/harness/harness.config.json') return true;
   return false;
 }
 
@@ -211,13 +238,47 @@ function assignSet(map, pair) {
   map[key] = val;
 }
 
-function buildEnglishAgentsMd(vars, tier) {
+/**
+ * Build a clean, single-header managed governance block for AGENTS.md,
+ * wrapped in exact paired HTML comment markers for reliable idempotency and upgrades.
+ */
+export function buildAgentsManagedBlock(vars, tier, lang) {
+  if (lang === 'zh') {
+    return [
+      MANAGED_BEGIN_MARKER,
+      `## 多智能体协同研发框架入口（V${FRAMEWORK_VERSION}）`,
+      '',
+      `> 治理分级预设：\`${tier}\` | 框架版本：\`v${FRAMEWORK_VERSION}\` | 语言：\`zh\``,
+      '',
+      `本仓库（\`${vars.REPO_NAME}\` / \`${vars.PROJECT_NAME}\`）已启用 **AI 多智能体协同研发框架（v${FRAMEWORK_VERSION}）**（${TIER_DESCRIPTIONS[tier].zh}）。仓库既有的全部工程开发准则继续 100% 有效；所有进入本仓库协同工作的 AI Agent（\`${vars.PM_AGENT}\`、\`${vars.TECH_LEAD_AGENT}\`、\`${vars.REVIEWER_AGENT}\`、\`${vars.QA_AGENT}\` 及子 Worker）必须严格遵守以下**企业生产系统 6 条硬红线**（详见 [TEAM.md](docs/governance/TEAM.md)）：`,
+      '',
+      `1. **主分支与生产环境绝对隔离**：严禁直接修改 \`${vars.MAIN_BRANCH}\` 主分支、直连写入生产数据库；已发布/存量既有 SQL 迁移（\`${vars.FROZEN_SQL_RANGE}\` 及后续已合入主分支的历史迁移）严格只读；新增表结构变更须新建递增版本迁移并按高风险门禁审批、附可验证回滚脚本。`,
+      `2. **全分支隔离、先审后合**：一切改动（含治理与规范文档）须在独立 \`worktree\` / 功能分支完成，经非作者独立审查、独立测试验证并获 \`${vars.OWNER_NAME}\` 批准后方可合入主分支。`,
+      `3. **存量生产逻辑零破坏保护**：线上已运行模块与历史生产规则基线（\`${vars.LEGACY_RULES_DOC}\`）受最高优先级保护；凡涉及存量接口、表结构、核心公式、权限或外部写回的变更，一律按高风险门禁做影响评估、兼容回归与回滚预案。`,
+      '4. **严禁顺手重构与擅自引依赖**：不借需求开发做范围外重构，不未经专项立项擅自改动已登记的存量风险备查区，不擅自引入未经审批的新框架或第三方库。',
+      '5. **敏感凭证与企业数据红线**：严禁打印、外传或提交私钥、API Key、Token、Webhook 密钥或数据库明文密码，严禁污染企业真实业务数据。',
+      `6. **唯一授权制**：合入 \`${vars.MAIN_BRANCH}\` 主分支、执行生产数据库变更、打包与发布上线，唯一授权人只有 **\`${vars.OWNER_NAME}\`**。`,
+      '',
+      '在开展分析、开发、审查或测试前，须按需阅读以下规范入口：',
+      '',
+      '- **团队组织、生产 6 条红线与七条协作铁律**：[TEAM.md](docs/governance/TEAM.md) · [RACI.md](docs/governance/RACI.md)',
+      '- **各角色专属章程**：[product-manager.md](docs/governance/roles/product-manager.md) · [tech-lead.md](docs/governance/roles/tech-lead.md) · [reviewer.md](docs/governance/roles/reviewer.md) · [qa.md](docs/governance/roles/qa.md)',
+      '- **四大研发工作流与五大标准**：[feature.md](docs/governance/workflows/feature.md) · [bugfix.md](docs/governance/workflows/bugfix.md) · [change.md](docs/governance/workflows/change.md) · [release.md](docs/governance/workflows/release.md) · [specification.md](docs/governance/standards/specification.md) · [development.md](docs/governance/standards/development.md) · [review.md](docs/governance/standards/review.md) · [testing.md](docs/governance/standards/testing.md) · [acceptance.md](docs/governance/standards/acceptance.md)',
+      '- **单一业务规则库总索引（SSOT）与变更台账**：[docs/business-rules/INDEX.md](docs/business-rules/INDEX.md) · [CHANGELOG.md](docs/business-rules/CHANGELOG.md)',
+      '- **Spec 驱动开发与验证流转**：[specs/README.md](specs/README.md) · [spec.md](specs/_templates/spec.md) · [plan.md](specs/_templates/plan.md) · [verification.md](specs/_templates/verification.md) · [delivery-pack.md](specs/_templates/delivery-pack.md)',
+      '- **跨 Agent 共享 Skill**：[SKILLS_GUIDE.md](docs/governance/SKILLS_GUIDE.md) · [spec-review](skills/spec-review/SKILL.md) · [code-review](skills/code-review/SKILL.md) · [testcase-and-verify](skills/testcase-and-verify/SKILL.md) · [bug-repro-fix](skills/bug-repro-fix/SKILL.md)',
+      '- **零侵入只读门禁校验**：`node scripts/harness/check-governance-and-specs.mjs`（配置 [harness.config.json](scripts/harness/harness.config.json)）',
+      '- **项目管理三看板与里程碑**：[PROJECT_BOARD.md](docs/pm/PROJECT_BOARD.md) · [MILESTONES.md](docs/pm/MILESTONES.md) · [BOT_WORKLOAD.md](docs/pm/BOT_WORKLOAD.md)',
+      MANAGED_END_MARKER,
+      '',
+    ].join('\n');
+  }
+
   return [
-    '# AGENTS.md',
+    MANAGED_BEGIN_MARKER,
+    `## AI Multi-Agent R&D Framework Entry (v${FRAMEWORK_VERSION})`,
     '',
     `> Governance Profile: \`${tier}\` | Framework Version: \`v${FRAMEWORK_VERSION}\` | Language: \`en\``,
-    '',
-    `## AI Multi-Agent R&D Framework Entry (V${FRAMEWORK_VERSION})`,
     '',
     `This repository (\`${vars.REPO_NAME}\` / \`${vars.PROJECT_NAME}\`) uses the **Enterprise AI Multi-Agent R&D Framework (v${FRAMEWORK_VERSION})** (${TIER_DESCRIPTIONS[tier].en}). All existing engineering conventions remain 100% effective. Every AI agent (\`${vars.PM_AGENT}\`, \`${vars.TECH_LEAD_AGENT}\`, \`${vars.REVIEWER_AGENT}\`, \`${vars.QA_AGENT}\`, and sub-workers) must obey the **6 Production Safety Redlines** (see [TEAM.md](docs/governance/TEAM.md)):`,
     '',
@@ -238,8 +299,66 @@ function buildEnglishAgentsMd(vars, tier) {
     '- **Shared Cross-Agent Skills**: [SKILLS_GUIDE.md](docs/governance/SKILLS_GUIDE.md) · [spec-review](skills/spec-review/SKILL.md) · [code-review](skills/code-review/SKILL.md) · [testcase-and-verify](skills/testcase-and-verify/SKILL.md) · [bug-repro-fix](skills/bug-repro-fix/SKILL.md)',
     '- **Deterministic Read-Only Harness**: `node scripts/harness/check-governance-and-specs.mjs` (config: [harness.config.json](scripts/harness/harness.config.json))',
     '- **PM Boards**: [PROJECT_BOARD.md](docs/pm/PROJECT_BOARD.md) · [MILESTONES.md](docs/pm/MILESTONES.md) · [BOT_WORKLOAD.md](docs/pm/BOT_WORKLOAD.md)',
+    MANAGED_END_MARKER,
     '',
   ].join('\n');
+}
+
+function buildFreshAgentsMd(vars, tier, lang) {
+  return `# AGENTS.md\n\n${buildAgentsManagedBlock(vars, tier, lang)}`;
+}
+
+function findManagedBlockRange(text) {
+  const beginIdx = text.indexOf(MANAGED_BEGIN_MARKER);
+  if (beginIdx === -1) return null;
+  const endIdx = text.indexOf(MANAGED_END_MARKER, beginIdx + MANAGED_BEGIN_MARKER.length);
+  if (endIdx === -1) return null;
+  let endAfter = endIdx + MANAGED_END_MARKER.length;
+  if (text[endAfter] === '\r' && text[endAfter + 1] === '\n') endAfter += 2;
+  else if (text[endAfter] === '\n') endAfter += 1;
+  return { start: beginIdx, end: endAfter };
+}
+
+function mergeAgentsForInit(existingText, managedBlock) {
+  if (findManagedBlockRange(existingText) || LEGACY_V10_AGENTS_HEADING_RE.test(normalizeLF(existingText))) {
+    return { action: 'SKIP (AGENTS.md already contains managed framework entry)', content: existingText };
+  }
+  const sep = existingText.length === 0 ? '' : existingText.endsWith('\n\n') ? '' : existingText.endsWith('\n') ? '\n' : '\n\n';
+  return {
+    action: 'APPEND (preserved existing AGENTS.md content)',
+    content: existingText + sep + managedBlock,
+  };
+}
+
+function mergeAgentsForUpgrade(existingText, managedBlock, force) {
+  const range = findManagedBlockRange(existingText);
+  if (range) {
+    const updated = existingText.slice(0, range.start) + managedBlock + existingText.slice(range.end);
+    if (normalizeLF(updated) === normalizeLF(existingText)) {
+      return { action: 'UP_TO_DATE (AGENTS.md managed block unchanged)', content: null };
+    }
+    return { action: 'UPDATE (AGENTS.md managed block refreshed; user content preserved)', content: updated };
+  }
+
+  const normalizedExisting = normalizeLF(existingText);
+  const legacyMatch = LEGACY_V10_AGENTS_HEADING_RE.exec(normalizedExisting);
+  if (legacyMatch) {
+    if (!force) {
+      return { action: 'UP_TO_DATE (legacy V1.0 AGENTS.md entry preserved; pass --force to migrate block)', content: null };
+    }
+    const prefix = normalizedExisting.slice(0, legacyMatch.index);
+    const sep = prefix.length === 0 ? '' : prefix.endsWith('\n\n') ? '' : prefix.endsWith('\n') ? '\n' : '\n\n';
+    return {
+      action: 'FORCE_UPDATE (migrated legacy V1.0 AGENTS.md section to managed block)',
+      content: prefix + sep + managedBlock,
+    };
+  }
+
+  const sep = existingText.length === 0 ? '' : existingText.endsWith('\n\n') ? '' : existingText.endsWith('\n') ? '\n' : '\n\n';
+  return {
+    action: 'APPEND (preserved existing AGENTS.md content)',
+    content: existingText + sep + managedBlock,
+  };
 }
 
 function buildEnglishClaudeMd(vars, tier) {
@@ -280,7 +399,7 @@ function buildCursorRuleMdc(vars, tier, lang) {
       'alwaysApply: true',
       '---',
       '',
-      `# Cursor 治理入口（薄桥接层 · 严禁在此复制业务规则正文）`,
+      '# Cursor 治理入口（薄桥接层 · 严禁在此复制业务规则正文）',
       '',
       `本文件仅为 Cursor Agent 指向单一事实源（SSOT）的薄桥接层（\`tier: ${tier}\`，\`framework: v${FRAMEWORK_VERSION}\`）。`,
       '',
@@ -417,12 +536,7 @@ function buildGeminiMd(vars, tier, lang) {
   ].join('\n');
 }
 
-function customizeHarnessConfig(renderedJsonText, tier, lang) {
-  const cfg = JSON.parse(renderedJsonText);
-  cfg.frameworkVersion = FRAMEWORK_VERSION;
-  cfg.frameworkTier = tier;
-  cfg.frameworkLang = lang;
-
+function getDefaultProtectedEntries(tier, lang) {
   const allProtected = [
     {
       path: 'AGENTS.md',
@@ -449,20 +563,74 @@ function customizeHarnessConfig(renderedJsonText, tier, lang) {
           : 'RACI 职责矩阵与 11 状态标准流转',
     },
   ];
+  if (tier === 'lite') return allProtected.slice(0, 1);
+  if (tier === 'standard') return allProtected.slice(0, 2);
+  return allProtected;
+}
 
-  if (tier === 'lite') {
-    cfg.protectedReferenceFiles = allProtected.slice(0, 1);
-  } else if (tier === 'standard') {
-    cfg.protectedReferenceFiles = allProtected.slice(0, 2);
-  } else {
-    cfg.protectedReferenceFiles = allProtected;
+function getBoundaryDisclaimer(lang) {
+  return lang === 'en'
+    ? 'This read-only harness validates document contracts, production redlines, and structured traceability; it does not replace independent QA assertion auditing or Reviewer semantic code review.'
+    : '本脚本仅验证文档契约、生产红线与结构化追溯完整性，不替代 QA 对测试用例断言有效性的独立人工复核（verification.md §2.1）及 Reviewer 的语义审查。';
+}
+
+function customizeHarnessConfig(renderedJsonText, tier, lang) {
+  const cfg = JSON.parse(renderedJsonText);
+  cfg.frameworkVersion = FRAMEWORK_VERSION;
+  cfg.frameworkTier = tier;
+  cfg.frameworkLang = lang;
+  cfg.protectedReferenceFiles = getDefaultProtectedEntries(tier, lang);
+  cfg.boundaryDisclaimer = getBoundaryDisclaimer(lang);
+  return JSON.stringify(cfg, null, 2) + '\n';
+}
+
+/**
+ * Lossless field-level sync of existing harness.config.json when --tier or --lang
+ * is explicitly changed during upgrade: updates tier/lang & framework default protected
+ * entries while preserving 100% of user custom fields (projectName, sqlBaselineManifest,
+ * custom sha256/prefix modes, and custom extra protectedReferenceFiles).
+ */
+function syncHarnessConfigLossless(existingJsonText, tier, lang, explicitLang) {
+  let cfg;
+  try {
+    cfg = JSON.parse(existingJsonText);
+  } catch (err) {
+    throw new Error(`Cannot sync malformed scripts/harness/harness.config.json: ${err.message}`);
+  }
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+    throw new Error('Malformed scripts/harness/harness.config.json: expected JSON object');
   }
 
-  if (lang === 'en') {
-    cfg.boundaryDisclaimer =
-      'This read-only harness validates document contracts, production redlines, and structured traceability; it does not replace independent QA assertion auditing or Reviewer semantic code review.';
+  cfg.frameworkVersion = FRAMEWORK_VERSION;
+  cfg.frameworkTier = tier;
+  cfg.frameworkLang = lang;
+  if (explicitLang) {
+    cfg.boundaryDisclaimer = getBoundaryDisclaimer(lang);
   }
 
+  const existingEntries = Array.isArray(cfg.protectedReferenceFiles) ? cfg.protectedReferenceFiles : [];
+  const existingByPath = new Map();
+  const customEntries = [];
+  for (const item of existingEntries) {
+    const p = typeof item === 'string' ? item.trim() : item && typeof item.path === 'string' ? item.path.trim() : null;
+    if (!p) continue;
+    if (FRAMEWORK_DEFAULT_PROTECTED_PATHS.includes(p)) {
+      existingByPath.set(p, item);
+    } else {
+      customEntries.push(item);
+    }
+  }
+
+  const desiredDefaults = getDefaultProtectedEntries(tier, lang);
+  const mergedProtected = desiredDefaults.map((defItem) => {
+    const prev = existingByPath.get(defItem.path);
+    if (prev && typeof prev === 'object' && prev.mode && prev.mode !== 'nonEmpty') {
+      return prev; // Preserve user-hardened sha256 / prefixLinesSha256 lock
+    }
+    return defItem;
+  });
+
+  cfg.protectedReferenceFiles = [...mergedProtected, ...customEntries];
   return JSON.stringify(cfg, null, 2) + '\n';
 }
 
@@ -479,18 +647,6 @@ function injectTierBannerIntoTeamMd(renderedText, tier, lang) {
   return banner + '\n' + renderedText;
 }
 
-function extractAppendSection(renderedAgents) {
-  for (const marker of FRAMEWORK_ENTRY_MARKERS) {
-    const idx = renderedAgents.indexOf(marker);
-    if (idx !== -1) return renderedAgents.slice(idx);
-  }
-  return renderedAgents;
-}
-
-function hasFrameworkEntry(existingAgentsText) {
-  return FRAMEWORK_ENTRY_MARKERS.some((marker) => existingAgentsText.includes(marker));
-}
-
 function buildManagedPlan({ targetRoot, vars, tier, lang, ides }) {
   if (!fs.existsSync(STARTER_DIR) || !fs.statSync(STARTER_DIR).isDirectory()) {
     throw new Error(`Starter templates directory not found: ${STARTER_DIR}`);
@@ -502,21 +658,20 @@ function buildManagedPlan({ targetRoot, vars, tier, lang, ides }) {
   const ideSet = new Set(ides);
   const starterFiles = walkFiles(STARTER_DIR);
   const plan = [];
+  const agentsManagedBlock = buildAgentsManagedBlock(vars, tier, lang);
 
   for (const srcAbs of starterFiles) {
     const rel = toPosix(path.relative(STARTER_DIR, srcAbs));
 
-    // Skip CLAUDE.md if claude IDE is not selected
     if (rel === 'CLAUDE.md' && !ideSet.has('claude')) {
       continue;
     }
 
     const raw = fs.readFileSync(srcAbs, 'utf8');
     let content;
-    let checkPlaceholders = true;
 
-    if (rel === 'AGENTS.md' && lang === 'en') {
-      content = buildEnglishAgentsMd(vars, tier);
+    if (rel === 'AGENTS.md') {
+      content = buildFreshAgentsMd(vars, tier, lang);
     } else if (rel === 'CLAUDE.md' && lang === 'en') {
       content = buildEnglishClaudeMd(vars, tier);
     } else if (rel === 'scripts/harness/harness.config.json') {
@@ -531,18 +686,19 @@ function buildManagedPlan({ targetRoot, vars, tier, lang, ides }) {
       rel,
       destAbs: path.join(targetRoot, rel),
       content,
-      checkPlaceholders,
-      isManagedTemplate: !isUserProtectedAsset(rel, 'upgrade'),
+      managedBlock: rel === 'AGENTS.md' ? agentsManagedBlock : null,
+      checkPlaceholders: true,
+      isManagedTemplate: !isUserProtectedAsset(rel),
     });
   }
 
-  // Add extra IDE thin bridges
   if (ideSet.has('cursor')) {
     const rel = '.cursor/rules/ai-rd-governance.mdc';
     plan.push({
       rel,
       destAbs: path.join(targetRoot, rel),
       content: buildCursorRuleMdc(vars, tier, lang),
+      managedBlock: null,
       checkPlaceholders: true,
       isManagedTemplate: true,
     });
@@ -553,6 +709,7 @@ function buildManagedPlan({ targetRoot, vars, tier, lang, ides }) {
       rel,
       destAbs: path.join(targetRoot, rel),
       content: buildCopilotInstructionsMd(vars, tier, lang),
+      managedBlock: null,
       checkPlaceholders: true,
       isManagedTemplate: true,
     });
@@ -563,16 +720,17 @@ function buildManagedPlan({ targetRoot, vars, tier, lang, ides }) {
       rel,
       destAbs: path.join(targetRoot, rel),
       content: buildGeminiMd(vars, tier, lang),
+      managedBlock: null,
       checkPlaceholders: true,
       isManagedTemplate: true,
     });
   }
 
-  // Add deterministic read-only Harness engine & README
   plan.push({
     rel: 'scripts/harness/check-governance-and-specs.mjs',
     destAbs: path.join(targetRoot, 'scripts', 'harness', 'check-governance-and-specs.mjs'),
     content: fs.readFileSync(HARNESS_ENGINE_SRC, 'utf8'),
+    managedBlock: null,
     checkPlaceholders: false,
     isManagedTemplate: true,
   });
@@ -581,12 +739,25 @@ function buildManagedPlan({ targetRoot, vars, tier, lang, ides }) {
       rel: 'scripts/harness/README.md',
       destAbs: path.join(targetRoot, 'scripts', 'harness', 'README.md'),
       content: fs.readFileSync(HARNESS_README_SRC, 'utf8'),
+      managedBlock: null,
       checkPlaceholders: false,
       isManagedTemplate: true,
     });
   }
 
   return plan;
+}
+
+function findUnresolvedPlaceholders(plan) {
+  const hits = [];
+  for (const item of plan) {
+    if (!item.checkPlaceholders) continue;
+    const matches = item.content.match(/\{\{[A-Z0-9_]+\}\}/g);
+    if (matches && matches.length > 0) {
+      hits.push({ rel: item.rel, tokens: [...new Set(matches)] });
+    }
+  }
+  return hits;
 }
 
 function loadVarsConfig(configPath) {
@@ -613,14 +784,19 @@ function loadVarsConfig(configPath) {
   return result;
 }
 
-function readInstalledMetadata(targetRoot) {
+function readInstalledMetadataStrict(targetRoot) {
   const metaPath = path.join(targetRoot, METADATA_FILENAME);
-  if (!fs.existsSync(metaPath)) return null;
+  if (!fs.existsSync(metaPath)) return { exists: false, data: null };
+  let parsed;
   try {
-    return JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
   } catch (err) {
     throw new Error(`Malformed ${METADATA_FILENAME}: ${err.message}`);
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Malformed ${METADATA_FILENAME}: expected JSON object`);
+  }
+  return { exists: true, data: parsed };
 }
 
 function discoverExistingUserAssets(targetRoot) {
@@ -634,7 +810,7 @@ function discoverExistingUserAssets(targetRoot) {
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
     for (const abs of walkFiles(dir)) {
       const rel = toPosix(path.relative(targetRoot, abs));
-      if (isUserProtectedAsset(rel, 'upgrade')) {
+      if (isUserProtectedAsset(rel)) {
         protectedAssets.push(rel);
       }
     }
@@ -644,7 +820,8 @@ function discoverExistingUserAssets(targetRoot) {
 
 export function parseInitArgs(argv, defaults = {}) {
   const opts = {
-    target: defaults.target ?? '.',
+    target: defaults.target !== undefined ? defaults.target : '.',
+    targetExplicit: false,
     config: null,
     sets: {},
     tier: defaults.tier ?? 'enterprise',
@@ -665,40 +842,42 @@ export function parseInitArgs(argv, defaults = {}) {
     } else if (token === '--force') {
       opts.force = true;
     } else if (token === '--target') {
-      if (i + 1 >= argv.length) throw new Error('Missing value for --target');
-      opts.target = argv[++i];
+      opts.target = readOptionValue(argv, i, '--target');
+      opts.targetExplicit = true;
+      i++;
     } else if (token.startsWith('--target=')) {
-      opts.target = token.slice('--target='.length);
+      opts.target = readEqualsOptionValue(token, '--target');
+      opts.targetExplicit = true;
     } else if (token === '--config') {
-      if (i + 1 >= argv.length) throw new Error('Missing value for --config');
-      opts.config = argv[++i];
+      opts.config = readOptionValue(argv, i, '--config');
+      i++;
     } else if (token.startsWith('--config=')) {
-      opts.config = token.slice('--config='.length);
+      opts.config = readEqualsOptionValue(token, '--config');
     } else if (token === '--tier') {
-      if (i + 1 >= argv.length) throw new Error('Missing value for --tier');
-      opts.tier = argv[++i];
+      opts.tier = readOptionValue(argv, i, '--tier');
+      i++;
     } else if (token.startsWith('--tier=')) {
-      opts.tier = token.slice('--tier='.length);
+      opts.tier = readEqualsOptionValue(token, '--tier');
     } else if (token === '--ide') {
-      if (i + 1 >= argv.length) throw new Error('Missing value for --ide');
-      opts.ide = argv[++i];
+      opts.ide = readOptionValue(argv, i, '--ide');
+      i++;
     } else if (token.startsWith('--ide=')) {
-      opts.ide = token.slice('--ide='.length);
+      opts.ide = readEqualsOptionValue(token, '--ide');
     } else if (token === '--lang') {
-      if (i + 1 >= argv.length) throw new Error('Missing value for --lang');
-      opts.lang = argv[++i];
+      opts.lang = readOptionValue(argv, i, '--lang');
+      i++;
     } else if (token.startsWith('--lang=')) {
-      opts.lang = token.slice('--lang='.length);
+      opts.lang = readEqualsOptionValue(token, '--lang');
     } else if (token === '--project-name') {
-      if (i + 1 >= argv.length) throw new Error('Missing value for --project-name');
-      opts.projectName = argv[++i];
+      opts.projectName = readOptionValue(argv, i, '--project-name');
+      i++;
     } else if (token.startsWith('--project-name=')) {
-      opts.projectName = token.slice('--project-name='.length);
+      opts.projectName = readEqualsOptionValue(token, '--project-name');
     } else if (token === '--set') {
-      if (i + 1 >= argv.length) throw new Error('Missing KEY=VALUE for --set');
-      assignSet(opts.sets, argv[++i]);
+      assignSet(opts.sets, readOptionValue(argv, i, '--set'));
+      i++;
     } else if (token.startsWith('--set=')) {
-      assignSet(opts.sets, token.slice('--set='.length));
+      assignSet(opts.sets, readEqualsOptionValue(token, '--set'));
     } else {
       throw new Error(`Unknown CLI argument: ${token}`);
     }
@@ -719,15 +898,16 @@ export function printInitHelp(cmdLabel = 'ai-rd init') {
       '             [--lang en|zh] [--project-name <name>] [--config <vars.json>] [--set KEY=VALUE ...] [--dry-run] [--force]',
       '',
       'Options:',
-      '  --target <dir>         Target project directory (default: current directory)',
+      '  --target <dir>         Target project directory (default: current directory for ai-rd init; required for scripts/init-project.mjs)',
       '  --tier <level>         Governance tier: enterprise (default), standard, or lite',
       '  --ide <csv|all>        IDE bridges: claude,codex (default), cursor, copilot, gemini, or all',
-      '  --lang <en|zh>         Template language defaults & bridge copy: en or zh',
+      '  --lang <en|zh>         Controls default variable dictionary, all 5 IDE bridge files, harness disclaimer, and TEAM.md tier banner',
+      '                         (core deep governance handbook templates currently ship in canonical Chinese; full English editions are on Roadmap)',
       '  --project-name <name>  Shorthand for --set PROJECT_NAME=<name>',
       '  --config <path>        JSON file providing placeholder overrides (keys without {{}})',
       '  --set KEY=VALUE        Override a single placeholder (repeatable)',
       '  --dry-run              Preview planned file operations without writing anything to disk',
-      '  --force                Overwrite conflicting core governance templates (user rules/boards/specs stay protected)',
+      '  --force                Overwrite conflicting core governance templates (user rules/boards/specs/harness.config.json stay protected)',
       '  -h, --help             Show this help message',
       '',
       'Supported Placeholders (20):',
@@ -751,7 +931,7 @@ export function runInitCommand(argv, defaults = {}) {
     return 0;
   }
 
-  if (defaults.requireTarget && !opts.target) {
+  if (defaults.requireExplicitTarget && !opts.targetExplicit) {
     process.stderr.write('[INIT ERROR] Missing required option --target <dir>. Run with --help for usage.\n');
     return 2;
   }
@@ -769,8 +949,41 @@ export function runInitCommand(argv, defaults = {}) {
   }
 
   const targetRoot = path.resolve(process.cwd(), opts.target || '.');
-  const vars = getDefaultVars(lang);
 
+  // === PRE-FLIGHT PHASE (STRICTLY READ-ONLY / IN-MEMORY, ZERO DISK WRITES) ===
+  if (fs.existsSync(targetRoot)) {
+    let stat;
+    try {
+      stat = fs.statSync(targetRoot);
+    } catch (err) {
+      process.stderr.write(`[INIT ERROR] Cannot access target path (${targetRoot}): ${err.message}\n`);
+      return 2;
+    }
+    if (!stat.isDirectory()) {
+      process.stderr.write(`[INIT ERROR] Target path exists and is not a directory: ${targetRoot}\n`);
+      return 2;
+    }
+  }
+
+  let existingMeta = null;
+  let metadataWarning = null;
+  if (fs.existsSync(targetRoot)) {
+    try {
+      const metaRes = readInstalledMetadataStrict(targetRoot);
+      existingMeta = metaRes.data;
+    } catch (err) {
+      if (!opts.force) {
+        process.stderr.write(
+          `[INIT ERROR] ${err.message}. Fix ${METADATA_FILENAME} or pass --force to regenerate it.\n`
+        );
+        return 2;
+      }
+      metadataWarning = `Regenerating malformed ${METADATA_FILENAME} due to --force (${err.message})`;
+      existingMeta = null;
+    }
+  }
+
+  const vars = getDefaultVars(lang);
   const inferredRepo = path.basename(targetRoot);
   if (inferredRepo && !opts.sets.REPO_NAME) {
     vars.REPO_NAME = inferredRepo;
@@ -784,7 +997,7 @@ export function runInitCommand(argv, defaults = {}) {
       return 2;
     }
   }
-  if (opts.projectName) {
+  if (opts.projectName !== null) {
     vars.PROJECT_NAME = opts.projectName;
   }
   Object.assign(vars, opts.sets);
@@ -797,31 +1010,36 @@ export function runInitCommand(argv, defaults = {}) {
     return 2;
   }
 
+  // Atomic pre-flight placeholder verification BEFORE any file or directory write
+  const unresolvedHits = findUnresolvedPlaceholders(plan);
+  if (unresolvedHits.length > 0) {
+    const summary = unresolvedHits
+      .slice(0, 5)
+      .map((h) => `${h.rel} (${h.tokens.join(', ')})`)
+      .join('; ');
+    process.stderr.write(
+      `[INIT ERROR] Unresolved {{...}} placeholder(s) detected in rendered templates before writing to disk: ${summary}\n`
+    );
+    return 2;
+  }
+
+  // Build in-memory write operations plan
   const actions = [];
+  const pendingWrites = [];
   const managedFileHashes = {};
-  let remainingPlaceholderCount = 0;
 
   for (const item of plan) {
-    if (item.checkPlaceholders) {
-      const leftover = item.content.match(/\{\{[A-Z0-9_]+\}\}/g);
-      if (leftover) remainingPlaceholderCount += leftover.length;
-    }
-
     const exists = fs.existsSync(item.destAbs);
     let action = 'CREATE';
     let finalContent = item.content;
 
     if (exists && item.rel === 'AGENTS.md') {
       const existingText = fs.readFileSync(item.destAbs, 'utf8');
-      if (hasFrameworkEntry(existingText)) {
-        action = 'SKIP (AGENTS.md already contains framework entry)';
-      } else {
-        action = 'APPEND (preserved existing AGENTS.md content)';
-        const sep = existingText.endsWith('\n') ? '\n' : '\n\n';
-        finalContent = existingText + sep + extractAppendSection(item.content);
-      }
-    } else if (exists && isUserProtectedAsset(item.rel, 'init')) {
-      action = 'PROTECTED_SKIP (user business asset preserved)';
+      const merged = mergeAgentsForInit(existingText, item.managedBlock);
+      action = merged.action;
+      finalContent = merged.content;
+    } else if (exists && isUserProtectedAsset(item.rel)) {
+      action = 'PROTECTED_SKIP (user business asset or harness config preserved)';
     } else if (exists && !opts.force) {
       action = 'CONFLICT_SKIP (exists; pass --force to overwrite core template)';
     } else if (exists && opts.force) {
@@ -833,16 +1051,13 @@ export function runInitCommand(argv, defaults = {}) {
       managedFileHashes[item.rel] = sha256LF(item.content);
     }
 
-    if (!opts.dryRun && (action === 'CREATE' || action === 'OVERWRITE' || action.startsWith('APPEND'))) {
-      fs.mkdirSync(path.dirname(item.destAbs), { recursive: true });
-      fs.writeFileSync(item.destAbs, finalContent, 'utf8');
+    if (action === 'CREATE' || action === 'OVERWRITE' || action.startsWith('APPEND')) {
+      pendingWrites.push({ destAbs: item.destAbs, content: finalContent });
     }
   }
 
-  // Write installation metadata file (skipped on --dry-run)
   const metaPath = path.join(targetRoot, METADATA_FILENAME);
   const nowIso = new Date().toISOString();
-  const existingMeta = fs.existsSync(metaPath) ? readInstalledMetadata(targetRoot) : null;
   const metadata = {
     schemaVersion: '1.0',
     frameworkVersion: FRAMEWORK_VERSION,
@@ -854,9 +1069,20 @@ export function runInitCommand(argv, defaults = {}) {
     vars,
     managedFileHashes,
   };
+
+  // === CONTROLLED DISK WRITE PHASE (ONLY WHEN PRE-FLIGHT 100% PASSED AND !dryRun) ===
   if (!opts.dryRun) {
-    fs.mkdirSync(targetRoot, { recursive: true });
-    fs.writeFileSync(metaPath, JSON.stringify(metadata, null, 2) + '\n', 'utf8');
+    try {
+      fs.mkdirSync(targetRoot, { recursive: true });
+      for (const writeOp of pendingWrites) {
+        fs.mkdirSync(path.dirname(writeOp.destAbs), { recursive: true });
+        fs.writeFileSync(writeOp.destAbs, writeOp.content, 'utf8');
+      }
+      fs.writeFileSync(metaPath, JSON.stringify(metadata, null, 2) + '\n', 'utf8');
+    } catch (err) {
+      process.stderr.write(`[INIT ERROR] Failed while writing files: ${err.message}\n`);
+      return 2;
+    }
   }
 
   const created = actions.filter((a) => a.action === 'CREATE').length;
@@ -875,8 +1101,12 @@ export function runInitCommand(argv, defaults = {}) {
     ` Total planned files: ${plan.length}`,
     ` Summary: create=${created}, overwrite=${overwritten}, append=${appended}, protected_skip=${protectedSkipped}, conflict_skip=${conflictSkipped}, skip=${idempotentSkipped}`,
     ` Metadata (${METADATA_FILENAME}): ${opts.dryRun ? 'DRY RUN (not written)' : 'WRITTEN'}`,
-    ` Unreplaced {{...}} placeholders in rendered templates: ${remainingPlaceholderCount}`,
+    ' Unreplaced {{...}} placeholders in rendered templates: 0',
   ];
+
+  if (metadataWarning) {
+    lines.push(` Warning: ${metadataWarning}`);
+  }
 
   if (opts.dryRun || conflictSkipped > 0 || protectedSkipped > 0) {
     lines.push('');
@@ -896,11 +1126,6 @@ export function runInitCommand(argv, defaults = {}) {
   lines.push('========================================================================');
 
   process.stdout.write(lines.join('\n') + '\n');
-
-  if (remainingPlaceholderCount > 0) {
-    process.stderr.write('[INIT ERROR] Some {{...}} placeholders were not replaced!\n');
-    return 1;
-  }
   return 0;
 }
 
@@ -925,25 +1150,25 @@ export function runUpgradeCommand(argv) {
       } else if (token === '--force') {
         opts.force = true;
       } else if (token === '--target') {
-        if (i + 1 >= argv.length) throw new Error('Missing value for --target');
-        opts.target = argv[++i];
+        opts.target = readOptionValue(argv, i, '--target');
+        i++;
       } else if (token.startsWith('--target=')) {
-        opts.target = token.slice('--target='.length);
+        opts.target = readEqualsOptionValue(token, '--target');
       } else if (token === '--tier') {
-        if (i + 1 >= argv.length) throw new Error('Missing value for --tier');
-        opts.tier = argv[++i];
+        opts.tier = readOptionValue(argv, i, '--tier');
+        i++;
       } else if (token.startsWith('--tier=')) {
-        opts.tier = token.slice('--tier='.length);
+        opts.tier = readEqualsOptionValue(token, '--tier');
       } else if (token === '--ide') {
-        if (i + 1 >= argv.length) throw new Error('Missing value for --ide');
-        opts.ide = argv[++i];
+        opts.ide = readOptionValue(argv, i, '--ide');
+        i++;
       } else if (token.startsWith('--ide=')) {
-        opts.ide = token.slice('--ide='.length);
+        opts.ide = readEqualsOptionValue(token, '--ide');
       } else if (token === '--lang') {
-        if (i + 1 >= argv.length) throw new Error('Missing value for --lang');
-        opts.lang = argv[++i];
+        opts.lang = readOptionValue(argv, i, '--lang');
+        i++;
       } else if (token.startsWith('--lang=')) {
-        opts.lang = token.slice('--lang='.length);
+        opts.lang = readEqualsOptionValue(token, '--lang');
       } else {
         throw new Error(`Unknown CLI argument: ${token}`);
       }
@@ -963,7 +1188,9 @@ export function runUpgradeCommand(argv) {
         '',
         'Safety Guarantees (BR-CORE-004):',
         '  - NEVER overwrites docs/business-rules/modules/*, docs/business-rules/INDEX.md, docs/business-rules/CHANGELOG.md,',
-        '    docs/pm/*, specs/REQ-*, specs/BUG-*, or scripts/harness/harness.config.json (even with --force).',
+        '    docs/pm/*, specs/REQ-*, or specs/BUG-* (even with --force).',
+        '  - When --tier or --lang is changed, performs lossless field-level sync on scripts/harness/harness.config.json',
+        '    (preserving custom projectName, sqlBaselineManifest, and user-added protectedReferenceFiles).',
         '  - Skips locally modified core governance templates unless --force is explicitly passed.',
         '  - --dry-run performs strictly zero filesystem writes.',
         '',
@@ -973,17 +1200,31 @@ export function runUpgradeCommand(argv) {
   }
 
   const targetRoot = path.resolve(process.cwd(), opts.target);
-  if (!fs.existsSync(targetRoot) || !fs.statSync(targetRoot).isDirectory()) {
+
+  // === PRE-FLIGHT PHASE (STRICTLY READ-ONLY / IN-MEMORY) ===
+  if (!fs.existsSync(targetRoot)) {
     process.stderr.write(`[UPGRADE ERROR] Target directory does not exist: ${targetRoot}\n`);
+    return 2;
+  }
+  if (!fs.statSync(targetRoot).isDirectory()) {
+    process.stderr.write(`[UPGRADE ERROR] Target path exists and is not a directory: ${targetRoot}\n`);
     return 2;
   }
 
   let existingMeta = null;
+  let metadataWarning = null;
   try {
-    existingMeta = readInstalledMetadata(targetRoot);
+    const metaRes = readInstalledMetadataStrict(targetRoot);
+    existingMeta = metaRes.data;
   } catch (err) {
-    process.stderr.write(`[UPGRADE ERROR] ${err.message}\n`);
-    return 2;
+    if (!opts.force) {
+      process.stderr.write(
+        `[UPGRADE ERROR] ${err.message}. Fix ${METADATA_FILENAME} or pass --force to regenerate it.\n`
+      );
+      return 2;
+    }
+    metadataWarning = `Regenerating malformed ${METADATA_FILENAME} due to --force (${err.message})`;
+    existingMeta = null;
   }
 
   let tier;
@@ -992,11 +1233,19 @@ export function runUpgradeCommand(argv) {
   try {
     tier = validateTier(opts.tier || existingMeta?.tier || 'enterprise');
     lang = validateLang(opts.lang || existingMeta?.lang || 'en');
-    ides = opts.ide ? parseIdeList(opts.ide) : Array.isArray(existingMeta?.ides) ? existingMeta.ides : ['claude', 'codex'];
+    ides = opts.ide
+      ? parseIdeList(opts.ide)
+      : Array.isArray(existingMeta?.ides)
+        ? existingMeta.ides
+        : ['claude', 'codex'];
   } catch (err) {
     process.stderr.write(`[UPGRADE ERROR] ${err.message}\n`);
     return 2;
   }
+
+  const explicitTierOrLangChange =
+    (opts.tier !== null && tier !== existingMeta?.tier) ||
+    (opts.lang !== null && lang !== existingMeta?.lang);
 
   const vars = {
     ...getDefaultVars(lang),
@@ -1014,7 +1263,20 @@ export function runUpgradeCommand(argv) {
     return 2;
   }
 
+  const unresolvedHits = findUnresolvedPlaceholders(plan);
+  if (unresolvedHits.length > 0) {
+    const summary = unresolvedHits
+      .slice(0, 5)
+      .map((h) => `${h.rel} (${h.tokens.join(', ')})`)
+      .join('; ');
+    process.stderr.write(
+      `[UPGRADE ERROR] Unresolved {{...}} placeholder(s) detected before writing to disk: ${summary}\n`
+    );
+    return 2;
+  }
+
   const actions = [];
+  const pendingWrites = [];
   const nextManagedHashes = { ...previousHashes };
   const existingUserAssets = discoverExistingUserAssets(targetRoot);
   const seenRels = new Set();
@@ -1023,16 +1285,42 @@ export function runUpgradeCommand(argv) {
     seenRels.add(item.rel);
     const exists = fs.existsSync(item.destAbs);
 
-    // Unconditional protection for user-owned assets during upgrade
-    if (isUserProtectedAsset(item.rel, 'upgrade')) {
+    // Special lossless field-level sync for scripts/harness/harness.config.json when --tier or --lang changes
+    if (item.rel === 'scripts/harness/harness.config.json') {
+      if (!exists) {
+        actions.push({ rel: item.rel, action: 'ADD (missing harness config)' });
+        pendingWrites.push({ destAbs: item.destAbs, content: item.content });
+      } else if (explicitTierOrLangChange || opts.tier !== null || opts.lang !== null) {
+        let syncedJson;
+        try {
+          const currentJson = fs.readFileSync(item.destAbs, 'utf8');
+          syncedJson = syncHarnessConfigLossless(currentJson, tier, lang, opts.lang !== null);
+          if (normalizeLF(syncedJson) === normalizeLF(currentJson)) {
+            actions.push({ rel: item.rel, action: 'PROTECTED_SKIP (harness config already aligned)' });
+          } else {
+            actions.push({
+              rel: item.rel,
+              action: 'SYNC_MERGE (tier/lang fields synced; custom harness settings preserved)',
+            });
+            pendingWrites.push({ destAbs: item.destAbs, content: syncedJson });
+          }
+        } catch (err) {
+          process.stderr.write(`[UPGRADE ERROR] ${err.message}\n`);
+          return 2;
+        }
+      } else {
+        actions.push({ rel: item.rel, action: 'PROTECTED_SKIP (user harness config never overwritten)' });
+      }
+      continue;
+    }
+
+    // Unconditional protection for all user business assets during upgrade
+    if (isUserProtectedAsset(item.rel)) {
       if (exists) {
         actions.push({ rel: item.rel, action: 'PROTECTED_SKIP (user asset never overwritten)' });
       } else {
         actions.push({ rel: item.rel, action: 'ADD (missing baseline asset)' });
-        if (!opts.dryRun) {
-          fs.mkdirSync(path.dirname(item.destAbs), { recursive: true });
-          fs.writeFileSync(item.destAbs, item.content, 'utf8');
-        }
+        pendingWrites.push({ destAbs: item.destAbs, content: item.content });
       }
       continue;
     }
@@ -1046,13 +1334,9 @@ export function runUpgradeCommand(argv) {
       writeContent = item.content;
     } else if (item.rel === 'AGENTS.md') {
       const currentText = fs.readFileSync(item.destAbs, 'utf8');
-      if (hasFrameworkEntry(currentText)) {
-        action = 'UP_TO_DATE (AGENTS.md entry preserved)';
-      } else {
-        action = 'APPEND (preserved existing AGENTS.md content)';
-        const sep = currentText.endsWith('\n') ? '\n' : '\n\n';
-        writeContent = currentText + sep + extractAppendSection(item.content);
-      }
+      const merged = mergeAgentsForUpgrade(currentText, item.managedBlock, opts.force);
+      action = merged.action;
+      writeContent = merged.content;
     } else {
       const currentText = fs.readFileSync(item.destAbs, 'utf8');
       const currentHash = sha256LF(currentText);
@@ -1072,40 +1356,56 @@ export function runUpgradeCommand(argv) {
     actions.push({ rel: item.rel, action });
     if (writeContent !== null) {
       nextManagedHashes[item.rel] = newHash;
-      if (!opts.dryRun) {
-        fs.mkdirSync(path.dirname(item.destAbs), { recursive: true });
-        fs.writeFileSync(item.destAbs, writeContent, 'utf8');
-      }
+      pendingWrites.push({ destAbs: item.destAbs, content: writeContent });
     } else if (action === 'UP_TO_DATE') {
       nextManagedHashes[item.rel] = newHash;
     }
   }
 
-  // Record extra user-created rules/specs explicitly as protected
   for (const userRel of existingUserAssets) {
     if (!seenRels.has(userRel)) {
       actions.push({ rel: userRel, action: 'PROTECTED_SKIP (custom user asset untouched)' });
     }
   }
 
+  // === CONTROLLED DISK WRITE PHASE ===
   if (!opts.dryRun) {
-    const nowIso = new Date().toISOString();
-    const updatedMeta = {
-      schemaVersion: '1.0',
-      frameworkVersion: FRAMEWORK_VERSION,
-      installedAt: existingMeta?.installedAt || nowIso,
-      updatedAt: nowIso,
-      tier,
-      lang,
-      ides,
-      vars,
-      managedFileHashes: nextManagedHashes,
-    };
-    fs.writeFileSync(path.join(targetRoot, METADATA_FILENAME), JSON.stringify(updatedMeta, null, 2) + '\n', 'utf8');
+    try {
+      for (const writeOp of pendingWrites) {
+        fs.mkdirSync(path.dirname(writeOp.destAbs), { recursive: true });
+        fs.writeFileSync(writeOp.destAbs, writeOp.content, 'utf8');
+      }
+      const nowIso = new Date().toISOString();
+      const updatedMeta = {
+        schemaVersion: '1.0',
+        frameworkVersion: FRAMEWORK_VERSION,
+        installedAt: existingMeta?.installedAt || nowIso,
+        updatedAt: nowIso,
+        tier,
+        lang,
+        ides,
+        vars,
+        managedFileHashes: nextManagedHashes,
+      };
+      fs.writeFileSync(
+        path.join(targetRoot, METADATA_FILENAME),
+        JSON.stringify(updatedMeta, null, 2) + '\n',
+        'utf8'
+      );
+    } catch (err) {
+      process.stderr.write(`[UPGRADE ERROR] Failed while writing files: ${err.message}\n`);
+      return 2;
+    }
   }
 
   const added = actions.filter((a) => a.action.startsWith('ADD')).length;
-  const updated = actions.filter((a) => a.action === 'UPDATE' || a.action === 'FORCE_UPDATE' || a.action.startsWith('APPEND')).length;
+  const updated = actions.filter(
+    (a) =>
+      a.action.startsWith('UPDATE') ||
+      a.action.startsWith('FORCE_UPDATE') ||
+      a.action.startsWith('APPEND') ||
+      a.action.startsWith('SYNC_MERGE')
+  ).length;
   const protectedCount = actions.filter((a) => a.action.startsWith('PROTECTED_SKIP')).length;
   const conflictCount = actions.filter((a) => a.action.startsWith('CONFLICT_SKIP')).length;
   const upToDate = actions.filter((a) => a.action.startsWith('UP_TO_DATE')).length;
@@ -1117,10 +1417,12 @@ export function runUpgradeCommand(argv) {
     ` Version: ${previousVersion} -> v${FRAMEWORK_VERSION} | Tier: ${tier} | Lang: ${lang} | IDEs: ${ides.join(', ')}`,
     '========================================================================',
     ` Summary: add=${added}, update=${updated}, up_to_date=${upToDate}, protected_skip=${protectedCount}, conflict_skip=${conflictCount}`,
-    '',
-    ' File status breakdown:',
   ];
-
+  if (metadataWarning) {
+    lines.push(` Warning: ${metadataWarning}`);
+  }
+  lines.push('');
+  lines.push(' File status breakdown:');
   for (const a of actions) {
     if (opts.dryRun || !a.action.startsWith('UP_TO_DATE')) {
       lines.push(`   [${a.action}] ${a.rel}`);
@@ -1140,15 +1442,21 @@ export function runVerifyCommand(argv) {
     for (let i = 0; i < argv.length; i++) {
       const token = argv[i];
       if (token === '--target') {
-        if (i + 1 >= argv.length) throw new Error('Missing value for --target');
-        target = argv[++i];
+        target = readOptionValue(argv, i, '--target');
+        i++;
       } else if (token.startsWith('--target=')) {
-        target = token.slice('--target='.length);
+        target = readEqualsOptionValue(token, '--target');
       } else if (token === '--config') {
-        if (i + 1 >= argv.length) throw new Error('Missing value for --config');
-        explicitConfig = argv[++i];
+        explicitConfig = readOptionValue(argv, i, '--config');
+        i++;
       } else if (token.startsWith('--config=')) {
-        explicitConfig = token.slice('--config='.length);
+        explicitConfig = readEqualsOptionValue(token, '--config');
+      } else if (token === '--spec') {
+        const specVal = readOptionValue(argv, i, '--spec');
+        passThrough.push('--spec', specVal);
+        i++;
+      } else if (token.startsWith('--spec=')) {
+        passThrough.push('--spec', readEqualsOptionValue(token, '--spec'));
       } else {
         passThrough.push(token);
       }
@@ -1192,10 +1500,10 @@ export function runDoctorCommand(argv) {
       } else if (token === '--json') {
         json = true;
       } else if (token === '--target') {
-        if (i + 1 >= argv.length) throw new Error('Missing value for --target');
-        target = argv[++i];
+        target = readOptionValue(argv, i, '--target');
+        i++;
       } else if (token.startsWith('--target=')) {
-        target = token.slice('--target='.length);
+        target = readEqualsOptionValue(token, '--target');
       } else {
         throw new Error(`Unknown CLI argument: ${token}`);
       }
@@ -1229,7 +1537,6 @@ export function runDoctorCommand(argv) {
     detail: `v${process.versions.node}`,
   });
 
-  // Check metadata or self-hosted framework repository
   const metaPath = path.join(targetRoot, METADATA_FILENAME);
   const pkgPath = path.join(targetRoot, 'package.json');
   let metadata = null;
@@ -1241,13 +1548,13 @@ export function runDoctorCommand(argv) {
         isSelfHostedRepo = true;
       }
     } catch {
-      // Ignore malformed package.json here
+      // Ignore malformed package.json
     }
   }
 
   if (fs.existsSync(metaPath)) {
     try {
-      metadata = readInstalledMetadata(targetRoot);
+      metadata = readInstalledMetadataStrict(targetRoot).data;
       checks.push({
         id: 'metadata',
         label: `Framework metadata (${METADATA_FILENAME})`,
@@ -1301,7 +1608,6 @@ export function runDoctorCommand(argv) {
         : `Missing: ${missingCore.join(', ')}`,
   });
 
-  // Check IDE bridges
   const ideFileMap = {
     claude: 'CLAUDE.md',
     codex: 'AGENTS.md',
@@ -1331,7 +1637,6 @@ export function runDoctorCommand(argv) {
         : `Missing: ${missingBridges.join(', ')}`,
   });
 
-  // Run deterministic Harness 4-Gate check
   const configPath = path.join(targetRoot, 'scripts', 'harness', 'harness.config.json');
   let harnessReport = null;
   if (fs.existsSync(configPath)) {

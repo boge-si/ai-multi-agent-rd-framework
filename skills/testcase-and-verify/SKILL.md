@@ -29,7 +29,7 @@ description: 执行 QA 五维测试用例（TC-<REQ>-xxx）设计、测试断言
 
 ### 步骤 1：准入红线与冻结 SHA 核验
 1. 核实 `verification.md §1` 中独立 Reviewer 已签发 **`通过`**（0 未闭环 P0/P1）；若为「有条件通过」或「退回」，仅可预备用例，**严禁签发测试准出**；
-2. 核对当前工作区 `HEAD` 与 `verification.md` 登记的被审 40 位 Commit SHA **逐字一致**（严禁跨 Commit 拼证据）；
+2. 核对当前工作区 `HEAD` 与 `verification.md` 登记的被审 40 位 Commit SHA **逐字一致**（严禁跨 Commit 拼证据）；若 `specs/<REQ-ID>/verification.md` 与代码同仓同分支管理，允许 `HEAD` 在冻结代码提交（`C_code`）之上仅叠加纯交付证据与看板签署提交，但必须核实 `git diff <Reviewed-SHA>..HEAD` **仅涉及 `specs/<REQ-ID>/` 与 `docs/pm/`，对代码、测试、配置及治理规范零改动**；
 3. **生产隔离安全确认**：核验测试环境严禁连接生产数据库、严禁触发真实外部通知/生产写回、严禁混入真实生产敏感数据。
 
 ### 步骤 2：设计五维 `TC-<REQ-ID>-<NNN>` 用例与 `BR/AC → TC` 追溯矩阵

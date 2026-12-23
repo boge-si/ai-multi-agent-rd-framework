@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -12,31 +13,44 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const CLI_BIN = path.join(REPO_ROOT, 'bin', 'ai-rd.mjs');
 const LEGACY_INIT = path.join(REPO_ROOT, 'scripts', 'init-project.mjs');
 
-function runCli(args) {
+function runCli(args, cwd = REPO_ROOT) {
   return spawnSync(process.execPath, [CLI_BIN, ...args], {
     encoding: 'utf8',
-    cwd: REPO_ROOT,
+    cwd,
   });
 }
 
-function runLegacyInit(args) {
+function runLegacyInit(args, cwd = REPO_ROOT) {
   return spawnSync(process.execPath, [LEGACY_INIT, ...args], {
     encoding: 'utf8',
-    cwd: REPO_ROOT,
+    cwd,
   });
 }
 
 function walkAllFiles(dir) {
   const out = [];
   function visit(cur) {
-    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const full = path.join(cur, entry.name);
       if (entry.isDirectory()) visit(full);
       else if (entry.isFile()) out.push(full);
     }
   }
-  visit(dir);
+  if (fs.existsSync(dir)) visit(dir);
   return out;
+}
+
+/**
+ * Deterministic recursive snapshot mapping POSIX relative path -> raw byte SHA-256.
+ */
+function snapshotDir(rootDir) {
+  const snap = {};
+  for (const abs of walkAllFiles(rootDir)) {
+    const rel = path.relative(rootDir, abs).split(path.sep).join('/');
+    const buf = fs.readFileSync(abs);
+    snap[rel] = crypto.createHash('sha256').update(buf).digest('hex');
+  }
+  return snap;
 }
 
 function assertZeroPlaceholders(targetDir) {
@@ -52,20 +66,54 @@ function assertZeroPlaceholders(targetDir) {
   }
 }
 
-test('ai-rd init --dry-run performs strictly zero filesystem writes', () => {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-dryrun-'));
+test('[BR-CORE-003 / AC-005] ai-rd --version and --help exit 0; unknown command exits 2', () => {
+  const ver = runCli(['--version']);
+  assert.equal(ver.status, 0);
+  assert.match(ver.stdout, /^ai-rd v1\.1\.0\r?\n$/);
+
+  const help = runCli(['--help']);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /init/);
+  assert.match(help.stdout, /verify/);
+  assert.match(help.stdout, /doctor/);
+  assert.match(help.stdout, /upgrade/);
+
+  const unknown = runCli(['nonexistent-cmd']);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /Unknown command/);
+});
+
+test('[BR-CORE-004 / AC-007] ai-rd init --dry-run on new path performs strictly zero filesystem writes', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-dryrun-new-'));
   const target = path.join(parent, 'brand-new-project');
   try {
     const res = runCli(['init', '--target', target, '--ide', 'all', '--lang', 'en', '--dry-run']);
     assert.equal(res.status, 0, res.stdout + res.stderr);
     assert.match(res.stdout, /DRY RUN/);
     assert.equal(fs.existsSync(target), false, 'Target directory must not be created during --dry-run');
+    assert.deepEqual(snapshotDir(parent), {});
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }
 });
 
-test('ai-rd init --ide all --tier enterprise --lang en deploys 5 IDE bridges, 0 placeholders, verify & doctor exit 0', () => {
+test('[BR-CORE-004 / AC-007] ai-rd init --dry-run on existing populated directory leaves 100% byte-identical snapshot', () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-dryrun-existing-'));
+  try {
+    fs.writeFileSync(path.join(target, 'AGENTS.md'), '# Existing Repo\n\nKeep me intact.\n', 'utf8');
+    fs.mkdirSync(path.join(target, 'docs', 'governance'), { recursive: true });
+    fs.writeFileSync(path.join(target, 'docs', 'governance', 'TEAM.md'), '# Local TEAM\n', 'utf8');
+    const before = snapshotDir(target);
+
+    const res = runCli(['init', '--target', target, '--ide', 'all', '--force', '--dry-run']);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.deepEqual(snapshotDir(target), before, '--dry-run must never write or modify any file');
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-005 / AC-005 / AC-006] ai-rd init --ide all --tier enterprise --lang en deploys 5 valid IDE bridges, 0 placeholders, verify & doctor exit 0', () => {
   const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-init-en-'));
   try {
     const initRes = runCli([
@@ -83,16 +131,35 @@ test('ai-rd init --ide all --tier enterprise --lang en deploys 5 IDE bridges, 0 
     ]);
     assert.equal(initRes.status, 0, initRes.stdout + initRes.stderr);
 
-    // All 5 IDE bridge files exist
-    assert.ok(fs.existsSync(path.join(target, 'AGENTS.md')));
-    assert.ok(fs.existsSync(path.join(target, 'CLAUDE.md')));
-    assert.ok(fs.existsSync(path.join(target, '.cursor', 'rules', 'ai-rd-governance.mdc')));
-    assert.ok(fs.existsSync(path.join(target, '.github', 'copilot-instructions.md')));
-    assert.ok(fs.existsSync(path.join(target, 'GEMINI.md')));
-    assert.ok(fs.existsSync(path.join(target, '.ai-rd-framework.json')));
+    const bridgePaths = [
+      'AGENTS.md',
+      'CLAUDE.md',
+      '.cursor/rules/ai-rd-governance.mdc',
+      '.github/copilot-instructions.md',
+      'GEMINI.md',
+    ];
+    for (const rel of bridgePaths) {
+      const abs = path.join(target, rel);
+      assert.ok(fs.existsSync(abs), `Bridge file missing: ${rel}`);
+      const body = fs.readFileSync(abs, 'utf8');
+      assert.ok(body.trim().length > 80, `Bridge file unexpectedly empty: ${rel}`);
+      assert.ok(body.includes('docs/governance/TEAM.md'), `Bridge ${rel} must reference docs/governance/TEAM.md`);
+      assert.ok(body.includes('docs/business-rules/INDEX.md'), `Bridge ${rel} must reference docs/business-rules/INDEX.md`);
+    }
 
     const cursorRule = fs.readFileSync(path.join(target, '.cursor', 'rules', 'ai-rd-governance.mdc'), 'utf8');
     assert.match(cursorRule, /^---\n[\s\S]*alwaysApply: true[\s\S]*\n---/);
+    for (const refPath of [
+      'AGENTS.md',
+      'docs/governance/TEAM.md',
+      'docs/governance/RACI.md',
+      'docs/business-rules/INDEX.md',
+      'specs/README.md',
+      'skills/code-review/SKILL.md',
+    ]) {
+      assert.ok(cursorRule.includes(refPath), `Cursor rule should reference ${refPath}`);
+      assert.ok(fs.existsSync(path.join(target, refPath)), `Referenced governance path missing: ${refPath}`);
+    }
 
     const meta = JSON.parse(fs.readFileSync(path.join(target, '.ai-rd-framework.json'), 'utf8'));
     assert.equal(meta.frameworkVersion, '1.1.0');
@@ -114,10 +181,10 @@ test('ai-rd init --ide all --tier enterprise --lang en deploys 5 IDE bridges, 0 
   }
 });
 
-test('ai-rd init supports lite/standard tiers and zh/en languages with verify exit 0', () => {
+test('[BR-CORE-005 / AC-006] ai-rd init supports lite/standard tiers and zh/en languages with verify exit 0', () => {
   const combinations = [
-    { tier: 'lite', lang: 'zh', ide: 'codex,cursor' },
-    { tier: 'standard', lang: 'en', ide: 'claude,copilot,gemini' },
+    { tier: 'lite', lang: 'zh', ide: 'codex,cursor', expectedProtected: 1 },
+    { tier: 'standard', lang: 'en', ide: 'claude,copilot,gemini', expectedProtected: 2 },
   ];
 
   for (const combo of combinations) {
@@ -142,6 +209,7 @@ test('ai-rd init supports lite/standard tiers and zh/en languages with verify ex
       );
       assert.equal(harnessCfg.frameworkTier, combo.tier);
       assert.equal(harnessCfg.frameworkLang, combo.lang);
+      assert.equal(harnessCfg.protectedReferenceFiles.length, combo.expectedProtected);
 
       const teamMd = fs.readFileSync(path.join(target, 'docs', 'governance', 'TEAM.md'), 'utf8');
       assert.ok(teamMd.includes(combo.tier), `TEAM.md should reflect tier ${combo.tier}`);
@@ -154,72 +222,86 @@ test('ai-rd init supports lite/standard tiers and zh/en languages with verify ex
   }
 });
 
-test('ai-rd init preserves existing AGENTS.md prefix verbatim and is idempotent on repeated runs', () => {
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-agents-append-'));
-  try {
-    const existingPrefix = '# Custom Project AGENTS.md\n\nExisting critical engineering rule #1.\n';
-    fs.writeFileSync(path.join(target, 'AGENTS.md'), existingPrefix, 'utf8');
+test('[BR-CORE-004 / AC-007] Custom AGENTS.md append uses clean managed block without duplicate headers and is byte-idempotent (zh & en)', () => {
+  for (const lang of ['zh', 'en']) {
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), `ai-rd-agents-${lang}-`));
+    try {
+      // Include ordinary prose mentioning "AI Multi-Agent R&D Framework Entry" without managed markers
+      const existingPrefix =
+        '# Custom Project AGENTS.md\n\nNote: see AI Multi-Agent R&D Framework Entry docs for team rules.\n';
+      fs.writeFileSync(path.join(target, 'AGENTS.md'), existingPrefix, 'utf8');
 
-    const first = runCli(['init', '--target', target, '--lang', 'zh']);
-    assert.equal(first.status, 0, first.stdout + first.stderr);
-    const afterFirst = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
-    assert.ok(afterFirst.startsWith(existingPrefix), 'Original AGENTS.md prefix must be preserved verbatim');
-    assert.match(afterFirst, /## 多智能体协同研发框架入口（V1\.0）/);
+      const first = runCli(['init', '--target', target, '--lang', lang]);
+      assert.equal(first.status, 0, first.stdout + first.stderr);
+      const afterFirst = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
 
-    const second = runCli(['init', '--target', target, '--lang', 'zh']);
-    assert.equal(second.status, 0, second.stdout + second.stderr);
-    const afterSecond = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
-    assert.equal(afterSecond, afterFirst, 'Repeated init must be idempotent and never duplicate entry');
-  } finally {
-    fs.rmSync(target, { recursive: true, force: true });
+      assert.ok(afterFirst.startsWith(existingPrefix), 'Original AGENTS.md prefix must be preserved verbatim');
+      assert.ok(afterFirst.includes('<!-- ai-rd-framework:managed:begin -->'));
+      assert.ok(afterFirst.includes('<!-- ai-rd-framework:managed:end -->'));
+      // Ensure exactly one # AGENTS.md heading (no duplicate top-level heading injected)
+      assert.equal((afterFirst.match(/^# AGENTS\.md$/gm) || []).length, 0);
+      assert.equal((afterFirst.match(/^<!-- ai-rd-framework:managed:begin -->$/gm) || []).length, 1);
+
+      const second = runCli(['init', '--target', target, '--lang', lang]);
+      assert.equal(second.status, 0, second.stdout + second.stderr);
+      const afterSecond = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+      assert.equal(afterSecond, afterFirst, 'Repeated init must be byte-for-byte idempotent');
+    } finally {
+      fs.rmSync(target, { recursive: true, force: true });
+    }
   }
 });
 
-test('ai-rd init conflict protection skips existing core templates without --force and always protects user assets', () => {
+test('[BR-CORE-004 / AC-007] Conflict protection skips core templates without --force and protects user rules & harness.config.json even under --force', () => {
   const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-conflict-'));
   try {
     assert.equal(runCli(['init', '--target', target, '--lang', 'en']).status, 0);
 
     const teamPath = path.join(target, 'docs', 'governance', 'TEAM.md');
-    const customTeamMarker = '\n<!-- CUSTOM_TEAM_MODIFICATION -->\n';
-    fs.appendFileSync(teamPath, customTeamMarker, 'utf8');
+    fs.appendFileSync(teamPath, '\n<!-- CUSTOM_TEAM_MODIFICATION -->\n', 'utf8');
 
     const coreRulesPath = path.join(target, 'docs', 'business-rules', 'modules', 'CORE.md');
-    const customRuleMarker = '\n<!-- USER_OWNED_RULE_CONTENT -->\n';
-    fs.appendFileSync(coreRulesPath, customRuleMarker, 'utf8');
+    fs.appendFileSync(coreRulesPath, '\n<!-- USER_OWNED_RULE_CONTENT -->\n', 'utf8');
 
-    // Without --force: core template conflict is skipped
+    const harnessCfgPath = path.join(target, 'scripts', 'harness', 'harness.config.json');
+    const customCfg = JSON.parse(fs.readFileSync(harnessCfgPath, 'utf8'));
+    customCfg.projectName = 'Custom Preserved Project Name';
+    fs.writeFileSync(harnessCfgPath, JSON.stringify(customCfg, null, 2) + '\n', 'utf8');
+
     const noForce = runCli(['init', '--target', target, '--lang', 'en']);
     assert.equal(noForce.status, 0);
     assert.match(noForce.stdout, /CONFLICT_SKIP/);
     assert.ok(fs.readFileSync(teamPath, 'utf8').includes('CUSTOM_TEAM_MODIFICATION'));
     assert.ok(fs.readFileSync(coreRulesPath, 'utf8').includes('USER_OWNED_RULE_CONTENT'));
+    assert.equal(JSON.parse(fs.readFileSync(harnessCfgPath, 'utf8')).projectName, 'Custom Preserved Project Name');
 
-    // With --force: core governance template is overwritten, user business rules STAY PROTECTED
     const withForce = runCli(['init', '--target', target, '--lang', 'en', '--force']);
     assert.equal(withForce.status, 0);
     assert.equal(fs.readFileSync(teamPath, 'utf8').includes('CUSTOM_TEAM_MODIFICATION'), false);
     assert.ok(
       fs.readFileSync(coreRulesPath, 'utf8').includes('USER_OWNED_RULE_CONTENT'),
-      'User business rules must remain protected even under --force'
+      'User business rules must stay protected even under --force'
+    );
+    assert.equal(
+      JSON.parse(fs.readFileSync(harnessCfgPath, 'utf8')).projectName,
+      'Custom Preserved Project Name',
+      'User harness.config.json must stay protected even under init --force'
     );
   } finally {
     fs.rmSync(target, { recursive: true, force: true });
   }
 });
 
-test('ai-rd upgrade --dry-run writes nothing and upgrade never overwrites user custom rules, boards, or formal specs', () => {
+test('[BR-CORE-004 / AC-007] ai-rd upgrade --dry-run has 0 byte changes and upgrade protects user rules, boards, and formal specs', () => {
   const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-upgrade-'));
   try {
     assert.equal(runCli(['init', '--target', target, '--lang', 'en', '--ide', 'claude,codex']).status, 0);
 
-    // Simulate an older framework version in metadata
     const metaPath = path.join(target, '.ai-rd-framework.json');
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
     meta.frameworkVersion = '1.0.0';
     fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2) + '\n', 'utf8');
 
-    // Add user-owned assets
     const customRulePath = path.join(target, 'docs', 'business-rules', 'modules', 'CUSTOM.md');
     const customRuleContent = '# CUSTOM Rules\n\n### BR-CUSTOM-001：User Custom Rule\n';
     fs.writeFileSync(customRulePath, customRuleContent, 'utf8');
@@ -231,18 +313,15 @@ test('ai-rd upgrade --dry-run writes nothing and upgrade never overwrites user c
     fs.writeFileSync(userSpecPath, userSpecContent, 'utf8');
 
     const boardPath = path.join(target, 'docs', 'pm', 'PROJECT_BOARD.md');
-    const customBoardMarker = '\n<!-- USER_BOARD_STATE -->\n';
-    fs.appendFileSync(boardPath, customBoardMarker, 'utf8');
+    fs.appendFileSync(boardPath, '\n<!-- USER_BOARD_STATE -->\n', 'utf8');
 
-    // Dry-run upgrade must not modify metadata or files
+    const beforeDryRun = snapshotDir(target);
     const dryRes = runCli(['upgrade', '--target', target, '--ide', 'all', '--dry-run']);
     assert.equal(dryRes.status, 0, dryRes.stdout + dryRes.stderr);
     assert.match(dryRes.stdout, /DRY RUN/);
     assert.match(dryRes.stdout, /PROTECTED_SKIP/);
-    assert.equal(JSON.parse(fs.readFileSync(metaPath, 'utf8')).frameworkVersion, '1.0.0');
-    assert.equal(fs.existsSync(path.join(target, 'GEMINI.md')), false);
+    assert.deepEqual(snapshotDir(target), beforeDryRun, 'upgrade --dry-run must perform 0 disk writes');
 
-    // Real upgrade (even with --force) must add new IDE bridges, bump version, and protect all user assets
     const upRes = runCli(['upgrade', '--target', target, '--ide', 'all', '--force']);
     assert.equal(upRes.status, 0, upRes.stdout + upRes.stderr);
     assert.equal(JSON.parse(fs.readFileSync(metaPath, 'utf8')).frameworkVersion, '1.1.0');
@@ -255,7 +334,165 @@ test('ai-rd upgrade --dry-run writes nothing and upgrade never overwrites user c
   }
 });
 
-test('ai-rd doctor detects missing core files and exits 1', () => {
+test('[BR-CORE-004 / BR-CORE-005 / AC-006 / AC-007] upgrade --tier enterprise --lang zh --force losslessly syncs metadata, TEAM.md, AGENTS.md managed block, and harness.config.json', () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-upgrade-sync-'));
+  try {
+    const customPrefix = '# My Custom Project Header\n\nTeam-specific engineering guidelines.\n';
+    fs.writeFileSync(path.join(target, 'AGENTS.md'), customPrefix, 'utf8');
+
+    assert.equal(
+      runCli(['init', '--target', target, '--tier', 'lite', '--lang', 'en', '--ide', 'all']).status,
+      0
+    );
+
+    // Customize harness.config.json with custom projectName and an extra protected file
+    const extraProtectedRel = 'docs/custom-protected.md';
+    fs.writeFileSync(path.join(target, extraProtectedRel), '# Custom Protected Reference\n', 'utf8');
+    const harnessCfgPath = path.join(target, 'scripts', 'harness', 'harness.config.json');
+    const cfgBefore = JSON.parse(fs.readFileSync(harnessCfgPath, 'utf8'));
+    assert.equal(cfgBefore.protectedReferenceFiles.length, 1);
+    cfgBefore.projectName = 'My Enterprise Platform';
+    cfgBefore.protectedReferenceFiles.push({
+      path: extraProtectedRel,
+      mode: 'nonEmpty',
+      description: 'Custom user protected doc',
+    });
+    fs.writeFileSync(harnessCfgPath, JSON.stringify(cfgBefore, null, 2) + '\n', 'utf8');
+
+    const upRes = runCli([
+      'upgrade',
+      '--target',
+      target,
+      '--tier',
+      'enterprise',
+      '--lang',
+      'zh',
+      '--force',
+    ]);
+    assert.equal(upRes.status, 0, upRes.stdout + upRes.stderr);
+
+    // 1. Metadata synced
+    const meta = JSON.parse(fs.readFileSync(path.join(target, '.ai-rd-framework.json'), 'utf8'));
+    assert.equal(meta.tier, 'enterprise');
+    assert.equal(meta.lang, 'zh');
+
+    // 2. TEAM.md synced to enterprise + zh
+    const teamMd = fs.readFileSync(path.join(target, 'docs', 'governance', 'TEAM.md'), 'utf8');
+    assert.match(teamMd, /企业级预设（enterprise）/);
+
+    // 3. AGENTS.md custom prefix preserved verbatim while managed block switched to zh + enterprise
+    const agentsMd = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+    assert.ok(agentsMd.startsWith(customPrefix), 'Custom AGENTS.md prefix must stay verbatim');
+    assert.match(agentsMd, /多智能体协同研发框架入口/);
+    assert.match(agentsMd, /`enterprise`/);
+
+    // 4. harness.config.json upgraded from 1 default -> 3 default + 1 preserved custom = 4 entries, projectName preserved
+    const cfgAfter = JSON.parse(fs.readFileSync(harnessCfgPath, 'utf8'));
+    assert.equal(cfgAfter.frameworkTier, 'enterprise');
+    assert.equal(cfgAfter.frameworkLang, 'zh');
+    assert.equal(cfgAfter.projectName, 'My Enterprise Platform');
+    assert.equal(cfgAfter.protectedReferenceFiles.length, 4);
+    assert.ok(cfgAfter.protectedReferenceFiles.some((e) => e.path === extraProtectedRel));
+
+    // 5. Verify and doctor both exit 0
+    const verifyRes = runCli(['verify', '--target', target]);
+    assert.equal(verifyRes.status, 0, verifyRes.stdout + verifyRes.stderr);
+    const doctorRes = runCli(['doctor', '--target', target]);
+    assert.equal(doctorRes.status, 0, doctorRes.stdout + doctorRes.stderr);
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-003 / AC-005] Legacy scripts/init-project.mjs without --target exits 2 and writes 0 files in cwd', () => {
+  const emptyCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-legacy-notarget-'));
+  try {
+    const before = snapshotDir(emptyCwd);
+    const res = runLegacyInit([], emptyCwd);
+    assert.equal(res.status, 2, `Expected exit 2, got ${res.status}: ${res.stdout} ${res.stderr}`);
+    assert.match(res.stderr, /Missing required option --target/);
+    assert.deepEqual(snapshotDir(emptyCwd), before, 'Legacy init-project.mjs without --target must write 0 files');
+  } finally {
+    fs.rmSync(emptyCwd, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-004 / AC-007] Missing-value options never swallow subsequent --dry-run flags (exit 2, 0 writes)', () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-missing-val-'));
+  try {
+    const before = snapshotDir(cwd);
+    const cases = [
+      ['init', '--target', '--dry-run'],
+      ['init', '--project-name', '--dry-run'],
+      ['upgrade', '--target', '--dry-run'],
+    ];
+    for (const args of cases) {
+      const res = runCli(args, cwd);
+      assert.equal(res.status, 2, `Expected exit 2 for ${args.join(' ')}, got ${res.status}`);
+      assert.match(res.stderr, /Missing value for/);
+      assert.deepEqual(snapshotDir(cwd), before, `Disk must remain untouched for ${args.join(' ')}`);
+    }
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-004 / AC-007] Atomic pre-flight rejects unresolved placeholder before creating any directory or file', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-unresolved-'));
+  const target = path.join(parent, 'should-not-exist');
+  try {
+    const res = runCli(['init', '--target', target, '--project-name', '{{UNRESOLVED}}']);
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /Unresolved \{\{\.\.\.\}\} placeholder/);
+    assert.equal(fs.existsSync(target), false, 'Target directory must not be created when pre-flight fails');
+    assert.deepEqual(snapshotDir(parent), {});
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-004 / AC-007] Atomic pre-flight rejects --target pointing to an existing regular file with exit 2 and 0 corruption', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-target-file-'));
+  const filePath = path.join(parent, 'regular-file.txt');
+  fs.writeFileSync(filePath, 'immutable content\n', 'utf8');
+  try {
+    const before = snapshotDir(parent);
+    for (const cmd of ['init', 'upgrade']) {
+      const res = runCli([cmd, '--target', filePath]);
+      assert.equal(res.status, 2, `Expected exit 2 for ${cmd} on file target`);
+      assert.match(res.stderr, /is not a directory/);
+      assert.equal(res.stderr.includes('at Object.mkdirSync'), false, 'Must not leak uncaught stack trace');
+      assert.deepEqual(snapshotDir(parent), before);
+    }
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-004 / AC-007] Atomic pre-flight handles malformed .ai-rd-framework.json cleanly (0 writes without --force; safe recovery with --force)', () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-corrupt-meta-'));
+  try {
+    assert.equal(runCli(['init', '--target', target, '--lang', 'en']).status, 0);
+    const teamPath = path.join(target, 'docs', 'governance', 'TEAM.md');
+    fs.appendFileSync(teamPath, '\n<!-- LOCAL_SENTINEL -->\n', 'utf8');
+    fs.writeFileSync(path.join(target, '.ai-rd-framework.json'), '{ broken json', 'utf8');
+
+    const beforeFail = snapshotDir(target);
+    const failRes = runCli(['init', '--target', target, '--lang', 'en']);
+    assert.equal(failRes.status, 2);
+    assert.match(failRes.stderr, /Malformed \.ai-rd-framework\.json/);
+    assert.deepEqual(snapshotDir(target), beforeFail, 'Failed pre-flight must leave directory byte-identical');
+
+    const recoverRes = runCli(['init', '--target', target, '--lang', 'en', '--force']);
+    assert.equal(recoverRes.status, 0, recoverRes.stdout + recoverRes.stderr);
+    const recoveredMeta = JSON.parse(fs.readFileSync(path.join(target, '.ai-rd-framework.json'), 'utf8'));
+    assert.equal(recoveredMeta.frameworkVersion, '1.1.0');
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-003 / AC-005] ai-rd doctor detects missing core files and exits 1', () => {
   const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-doctor-fail-'));
   try {
     assert.equal(runCli(['init', '--target', target, '--lang', 'en']).status, 0);
@@ -271,7 +508,7 @@ test('ai-rd doctor detects missing core files and exits 1', () => {
   }
 });
 
-test('Legacy scripts/init-project.mjs remains backward-compatible and passes verify (exit 0)', () => {
+test('[BR-CORE-003 / AC-005] Legacy scripts/init-project.mjs with --target remains backward-compatible and passes verify (exit 0)', () => {
   const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-legacy-init-'));
   try {
     const res = runLegacyInit([
