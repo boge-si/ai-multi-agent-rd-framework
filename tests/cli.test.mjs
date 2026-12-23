@@ -656,6 +656,30 @@ test('[BR-CORE-004 / AC-006 / AC-007] upgrade refreshes sha256-locked managed fi
       runCli(['upgrade', '--target', target, '--tier', 'enterprise', '--lang', 'zh', '--force']).status,
       0
     );
+    const cfgAfterUpgrade = JSON.parse(fs.readFileSync(cfgAbs, 'utf8'));
+    const teamEntryAfterUpgrade = cfgAfterUpgrade.protectedReferenceFiles.find(
+      (e) => e.path === 'docs/governance/TEAM.md'
+    );
+    const actualTeamHashAfterUpgrade = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(teamAbs, 'utf8').replace(/\r\n/g, '\n'), 'utf8')
+      .digest('hex');
+    assert.ok(teamEntryAfterUpgrade, 'TEAM.md protected entry must remain present after upgrade');
+    assert.equal(
+      teamEntryAfterUpgrade.mode,
+      'sha256',
+      'TEAM.md protection mode must remain sha256 and never downgrade to nonEmpty'
+    );
+    assert.notEqual(
+      actualTeamHashAfterUpgrade,
+      teamHash,
+      'TEAM.md content should have changed after switching tier/lang'
+    );
+    assert.equal(
+      teamEntryAfterUpgrade.sha256,
+      actualTeamHashAfterUpgrade,
+      'harness.config.json TEAM.md sha256 must exactly match updated TEAM.md on disk'
+    );
     assert.equal(runCli(['verify', '--target', target]).status, 0);
     assert.equal(runCli(['doctor', '--target', target]).status, 0);
 
@@ -667,8 +691,26 @@ test('[BR-CORE-004 / AC-006 / AC-007] upgrade refreshes sha256-locked managed fi
     const metaAfter = JSON.parse(fs.readFileSync(path.join(target, '.ai-rd-framework.json'), 'utf8'));
     const cfgAfter = JSON.parse(fs.readFileSync(cfgAbs, 'utf8'));
     assert.equal(metaAfter.tier, 'lite');
+    assert.equal(metaAfter.lang, 'en');
     assert.equal(cfgAfter.frameworkTier, 'lite');
+    assert.equal(cfgAfter.frameworkLang, 'en');
     assert.equal(cfgAfter.protectedReferenceFiles.length, 1);
+
+    const agentsAfter = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+    assert.equal(countStandaloneLines(agentsAfter, '<!-- ai-rd-framework:managed:begin -->'), 1);
+    assert.equal(countStandaloneLines(agentsAfter, '<!-- ai-rd-framework:managed:end -->'), 1);
+    const managedMatch = agentsAfter.match(
+      /<!-- ai-rd-framework:managed:begin -->[\s\S]*?<!-- ai-rd-framework:managed:end -->/
+    );
+    assert.ok(managedMatch, 'AGENTS.md must contain a valid managed fence block');
+    const managedBlock = managedMatch[0];
+    assert.match(managedBlock, /^## AI Multi-Agent R&D Framework Entry \(v1\.1\.0\)$/m);
+    assert.match(managedBlock, /Governance Profile: `lite`.*Language: `en`/);
+    assert.match(managedBlock, /Lite Tier/);
+    assert.equal(managedBlock.includes('多智能体协同研发框架入口'), false, 'Old Chinese bridge heading must be replaced');
+    assert.equal(managedBlock.includes('`enterprise`'), false, 'Old enterprise tier marker must be replaced');
+    assert.equal(managedBlock.includes('企业级预设'), false, 'Old Chinese enterprise copy must be replaced');
+
     assert.equal(runCli(['verify', '--target', target]).status, 0);
     assert.equal(runCli(['doctor', '--target', target]).status, 0);
   } finally {
