@@ -41,16 +41,33 @@ function walkAllFiles(dir) {
 }
 
 /**
- * Deterministic recursive snapshot mapping POSIX relative path -> raw byte SHA-256.
+ * Deterministic recursive snapshot capturing BOTH directories (including empty dirs)
+ * and file byte SHA-256 hashes so even an unintended empty mkdir fails the assertion.
  */
 function snapshotDir(rootDir) {
-  const snap = {};
-  for (const abs of walkAllFiles(rootDir)) {
-    const rel = path.relative(rootDir, abs).split(path.sep).join('/');
-    const buf = fs.readFileSync(abs);
-    snap[rel] = crypto.createHash('sha256').update(buf).digest('hex');
+  const entries = [];
+  function visit(cur) {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(cur, entry.name);
+      const rel = path.relative(rootDir, full).split(path.sep).join('/');
+      if (entry.isDirectory()) {
+        entries.push(`DIR:${rel}`);
+        visit(full);
+      } else if (entry.isFile()) {
+        const hash = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+        entries.push(`FILE:${rel}:${hash}`);
+      }
+    }
   }
-  return snap;
+  if (fs.existsSync(rootDir)) visit(rootDir);
+  return entries;
+}
+
+function countStandaloneLines(text, targetLine) {
+  return text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((l) => l.trim() === targetLine).length;
 }
 
 function assertZeroPlaceholders(targetDir) {
@@ -91,7 +108,7 @@ test('[BR-CORE-004 / AC-007] ai-rd init --dry-run on new path performs strictly 
     assert.equal(res.status, 0, res.stdout + res.stderr);
     assert.match(res.stdout, /DRY RUN/);
     assert.equal(fs.existsSync(target), false, 'Target directory must not be created during --dry-run');
-    assert.deepEqual(snapshotDir(parent), {});
+    assert.deepEqual(snapshotDir(parent), []);
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }
@@ -236,11 +253,14 @@ test('[BR-CORE-004 / AC-007] Custom AGENTS.md append uses clean managed block wi
       const afterFirst = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
 
       assert.ok(afterFirst.startsWith(existingPrefix), 'Original AGENTS.md prefix must be preserved verbatim');
-      assert.ok(afterFirst.includes('<!-- ai-rd-framework:managed:begin -->'));
-      assert.ok(afterFirst.includes('<!-- ai-rd-framework:managed:end -->'));
-      // Ensure exactly one # AGENTS.md heading (no duplicate top-level heading injected)
+      assert.equal(countStandaloneLines(afterFirst, '<!-- ai-rd-framework:managed:begin -->'), 1);
+      assert.equal(countStandaloneLines(afterFirst, '<!-- ai-rd-framework:managed:end -->'), 1);
       assert.equal((afterFirst.match(/^# AGENTS\.md$/gm) || []).length, 0);
-      assert.equal((afterFirst.match(/^<!-- ai-rd-framework:managed:begin -->$/gm) || []).length, 1);
+      const expectedHeadingRe =
+        lang === 'zh'
+          ? /^## 多智能体协同研发框架入口（V1\.1\.0）$/gm
+          : /^## AI Multi-Agent R&D Framework Entry \(v1\.1\.0\)$/gm;
+      assert.equal((afterFirst.match(expectedHeadingRe) || []).length, 1);
 
       const second = runCli(['init', '--target', target, '--lang', lang]);
       assert.equal(second.status, 0, second.stdout + second.stderr);
@@ -445,7 +465,7 @@ test('[BR-CORE-004 / AC-007] Atomic pre-flight rejects unresolved placeholder be
     assert.equal(res.status, 2);
     assert.match(res.stderr, /Unresolved \{\{\.\.\.\}\} placeholder/);
     assert.equal(fs.existsSync(target), false, 'Target directory must not be created when pre-flight fails');
-    assert.deepEqual(snapshotDir(parent), {});
+    assert.deepEqual(snapshotDir(parent), []);
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }
@@ -524,6 +544,133 @@ test('[BR-CORE-003 / AC-005] Legacy scripts/init-project.mjs with --target remai
 
     const verifyRes = runCli(['verify', '--target', target]);
     assert.equal(verifyRes.status, 0, verifyRes.stdout + verifyRes.stderr);
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-004 / AC-007] Inline prose or fenced code mentioning managed markers in AGENTS.md is never mistaken for real fence span', () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-inline-marker-'));
+  try {
+    const userProse = [
+      '# Existing Repo AGENTS.md',
+      '',
+      '请勿手改 `<!-- ai-rd-framework:managed:begin -->` 与 `<!-- ai-rd-framework:managed:end -->` 标记。',
+      '',
+      '```markdown',
+      '<!-- ai-rd-framework:managed:begin -->',
+      'Example inside code fence',
+      '<!-- ai-rd-framework:managed:end -->',
+      '```',
+      '',
+      'Trailing user note before framework block.',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(target, 'AGENTS.md'), userProse, 'utf8');
+
+    const initRes = runCli(['init', '--target', target, '--lang', 'en', '--ide', 'all']);
+    assert.equal(initRes.status, 0, initRes.stdout + initRes.stderr);
+
+    const afterInit = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+    assert.ok(afterInit.startsWith(userProse), 'Inline marker prose and code fence must be preserved byte-for-byte');
+    assert.match(afterInit, /^## AI Multi-Agent R&D Framework Entry \(v1\.1\.0\)$/m);
+
+    const upRes = runCli(['upgrade', '--target', target, '--lang', 'zh', '--force']);
+    assert.equal(upRes.status, 0, upRes.stdout + upRes.stderr);
+
+    const afterUpgrade = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+    assert.ok(
+      afterUpgrade.startsWith(userProse),
+      'upgrade must only replace standalone fence block outside code fences, preserving user prose byte-for-byte'
+    );
+    assert.match(afterUpgrade, /^## 多智能体协同研发框架入口（V1\.1\.0）$/m);
+    assert.equal(/^## AI Multi-Agent R&D Framework Entry/m.test(afterUpgrade), false);
+
+    assert.equal(runCli(['verify', '--target', target]).status, 0);
+    assert.equal(runCli(['doctor', '--target', target]).status, 0);
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-004 / AC-007] Unfenced V1.0 AGENTS.md with custom trailing user section preserves every byte on upgrade --force', () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-v10-tail-'));
+  try {
+    assert.equal(runCli(['init', '--target', target, '--tier', 'lite', '--lang', 'zh']).status, 0);
+
+    // Replace AGENTS.md with an unfenced V1.0-style file plus a user-appended custom trailing section
+    const customTrailing = '## My Custom Team Section\nKeep every byte!\n- Custom rule A\n';
+    const legacyWithTail = [
+      '# AGENTS.md',
+      '',
+      '## 多智能体协同研发框架入口（V1.0）',
+      '',
+      'Legacy V1.0 body text.',
+      '',
+      customTrailing,
+    ].join('\n');
+    fs.writeFileSync(path.join(target, 'AGENTS.md'), legacyWithTail, 'utf8');
+
+    const upRes = runCli(['upgrade', '--target', target, '--tier', 'enterprise', '--lang', 'zh', '--force']);
+    assert.equal(upRes.status, 0, upRes.stdout + upRes.stderr);
+
+    const afterUpgrade = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
+    assert.ok(afterUpgrade.startsWith(legacyWithTail), 'Entire legacy V1.0 file including trailing custom section must be preserved verbatim');
+    assert.ok(afterUpgrade.includes(customTrailing), 'Trailing user section must never be truncated');
+    assert.equal(countStandaloneLines(afterUpgrade, '<!-- ai-rd-framework:managed:begin -->'), 1);
+    assert.equal(countStandaloneLines(afterUpgrade, '<!-- ai-rd-framework:managed:end -->'), 1);
+
+    // Running upgrade a second time must be idempotent
+    const secondUp = runCli(['upgrade', '--target', target, '--tier', 'enterprise', '--lang', 'zh', '--force']);
+    assert.equal(secondUp.status, 0);
+    assert.equal(fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8'), afterUpgrade);
+
+    assert.equal(runCli(['verify', '--target', target]).status, 0);
+    assert.equal(runCli(['doctor', '--target', target]).status, 0);
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('[BR-CORE-004 / AC-006 / AC-007] upgrade refreshes sha256-locked managed files and init --force syncs changed tier/lang cleanly', () => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-rd-sha-sync-'));
+  try {
+    assert.equal(runCli(['init', '--target', target, '--tier', 'standard', '--lang', 'en']).status, 0);
+
+    // Harden TEAM.md in harness.config.json to sha256 mode
+    const teamAbs = path.join(target, 'docs', 'governance', 'TEAM.md');
+    const cfgAbs = path.join(target, 'scripts', 'harness', 'harness.config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgAbs, 'utf8'));
+    const teamHash = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(teamAbs, 'utf8').replace(/\r\n/g, '\n'), 'utf8')
+      .digest('hex');
+    cfg.protectedReferenceFiles = cfg.protectedReferenceFiles.map((e) =>
+      e.path === 'docs/governance/TEAM.md' ? { ...e, mode: 'sha256', sha256: teamHash } : e
+    );
+    fs.writeFileSync(cfgAbs, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+    assert.equal(runCli(['verify', '--target', target]).status, 0);
+
+    // Upgrade tier + lang: TEAM.md banner updates AND its sha256 in harness.config.json refreshes automatically
+    assert.equal(
+      runCli(['upgrade', '--target', target, '--tier', 'enterprise', '--lang', 'zh', '--force']).status,
+      0
+    );
+    assert.equal(runCli(['verify', '--target', target]).status, 0);
+    assert.equal(runCli(['doctor', '--target', target]).status, 0);
+
+    // init --force switching back to lite + en must keep metadata, AGENTS.md managed block, and harness.config.json aligned
+    assert.equal(
+      runCli(['init', '--target', target, '--tier', 'lite', '--lang', 'en', '--force']).status,
+      0
+    );
+    const metaAfter = JSON.parse(fs.readFileSync(path.join(target, '.ai-rd-framework.json'), 'utf8'));
+    const cfgAfter = JSON.parse(fs.readFileSync(cfgAbs, 'utf8'));
+    assert.equal(metaAfter.tier, 'lite');
+    assert.equal(cfgAfter.frameworkTier, 'lite');
+    assert.equal(cfgAfter.protectedReferenceFiles.length, 1);
+    assert.equal(runCli(['verify', '--target', target]).status, 0);
+    assert.equal(runCli(['doctor', '--target', target]).status, 0);
   } finally {
     fs.rmSync(target, { recursive: true, force: true });
   }

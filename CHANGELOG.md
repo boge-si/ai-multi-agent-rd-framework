@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added `--github` flag to emit standard GitHub Actions `::error file=...` annotations while preserving 100% read-only, zero-subprocess behavior and full backward compatibility.
   - Exported `evaluateHarness` and `runHarnessCli` for direct in-process invocation by `ai-rd verify` and `ai-rd doctor`.
 - **Automated Regression Test Suite & Cross-Platform CI (`tests/`, `.github/workflows/ci.yml`)**:
-  - Added 22 zero-dependency `node:test` positive and negative tests covering Gates 1–4, CLI `init`/`verify`/`doctor`/`upgrade`, idempotent `AGENTS.md` appending, conflict protection, and zero-dependency guarantees.
+  - Added 36 zero-dependency `node:test` positive and negative tests covering Gates 1–4, CLI `init`/`verify`/`doctor`/`upgrade`, strict option validation, in-memory atomic pre-flight checks, standalone-line `AGENTS.md` managed block idempotency, conflict protection, lossless upgrade sync, and zero-dependency guarantees.
   - Added GitHub Actions CI matrix running across `ubuntu-latest` and `windows-latest` on Node.js `18`, `20`, and `22` with an isolated end-to-end CLI smoke test.
 - **100% Open-Source Community Health Standards**:
   - Added [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [`SECURITY.md`](SECURITY.md), [`CHANGELOG.md`](CHANGELOG.md), [`ROADMAP.md`](ROADMAP.md), GitHub YAML Issue Forms (`.github/ISSUE_TEMPLATE/`), and Stage-B-aligned PR template (`.github/PULL_REQUEST_TEMPLATE.md`).

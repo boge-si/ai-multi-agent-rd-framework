@@ -308,56 +308,171 @@ function buildFreshAgentsMd(vars, tier, lang) {
   return `# AGENTS.md\n\n${buildAgentsManagedBlock(vars, tier, lang)}`;
 }
 
-function findManagedBlockRange(text) {
-  const beginIdx = text.indexOf(MANAGED_BEGIN_MARKER);
-  if (beginIdx === -1) return null;
-  const endIdx = text.indexOf(MANAGED_END_MARKER, beginIdx + MANAGED_BEGIN_MARKER.length);
-  if (endIdx === -1) return null;
-  let endAfter = endIdx + MANAGED_END_MARKER.length;
-  if (text[endAfter] === '\r' && text[endAfter + 1] === '\n') endAfter += 2;
-  else if (text[endAfter] === '\n') endAfter += 1;
-  return { start: beginIdx, end: endAfter };
+/**
+ * Scan line-by-line while skipping fenced code blocks (``` / ~~~).
+ * Returns exact [start, end) character offsets in `content` ONLY when both
+ * MANAGED_BEGIN_MARKER and MANAGED_END_MARKER appear as standalone lines
+ * (no other non-whitespace characters on the line) outside code fences.
+ */
+export function findManagedFenceSpan(content) {
+  let offset = 0;
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let beginStart = -1;
+
+  while (offset < content.length) {
+    const lineStart = offset;
+    let lineEnd = content.indexOf('\n', offset);
+    let nextOffset;
+    if (lineEnd === -1) {
+      lineEnd = content.length;
+      nextOffset = content.length;
+    } else {
+      nextOffset = lineEnd + 1;
+    }
+
+    let lineBody = content.slice(lineStart, lineEnd);
+    if (lineBody.endsWith('\r')) {
+      lineBody = lineBody.slice(0, -1);
+    }
+
+    const fenceMatch = lineBody.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (
+        marker[0] === fenceChar &&
+        marker.length >= fenceLen &&
+        /^\s*(`{3,}|~{3,})\s*$/.test(lineBody)
+      ) {
+        inFence = false;
+      }
+      offset = nextOffset;
+      continue;
+    }
+
+    if (!inFence) {
+      const trimmed = lineBody.trim();
+      if (beginStart === -1 && trimmed === MANAGED_BEGIN_MARKER) {
+        beginStart = lineStart;
+      } else if (beginStart !== -1 && trimmed === MANAGED_END_MARKER) {
+        return { start: beginStart, end: nextOffset };
+      }
+    }
+
+    offset = nextOffset;
+  }
+
+  return null;
 }
 
-function mergeAgentsForInit(existingText, managedBlock) {
-  if (findManagedBlockRange(existingText) || LEGACY_V10_AGENTS_HEADING_RE.test(normalizeLF(existingText))) {
+function hasLegacyV10HeadingOutsideFence(content) {
+  const lines = normalizeLF(content).split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (
+        marker[0] === fenceChar &&
+        marker.length >= fenceLen &&
+        /^\s*(`{3,}|~{3,})\s*$/.test(line)
+      ) {
+        inFence = false;
+      }
+      continue;
+    }
+    if (!inFence && LEGACY_V10_AGENTS_HEADING_RE.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function appendManagedBlockVerbatim(existingText, managedBlock) {
+  const sep =
+    existingText.length === 0
+      ? ''
+      : existingText.endsWith('\r\n\r\n') || existingText.endsWith('\n\n')
+        ? ''
+        : existingText.endsWith('\n')
+          ? '\n'
+          : '\n\n';
+  return existingText + sep + managedBlock;
+}
+
+function mergeAgentsForInit(existingText, managedBlock, options = {}) {
+  const { force = false, tierOrLangChanged = false, freshAgentsMd = null, legacyFullV10 = null } = options;
+  const span = findManagedFenceSpan(existingText);
+  if (span) {
+    if (force && tierOrLangChanged) {
+      const updated = existingText.slice(0, span.start) + managedBlock + existingText.slice(span.end);
+      if (normalizeLF(updated) === normalizeLF(existingText)) {
+        return { action: 'SKIP (AGENTS.md managed block already up to date)', content: existingText };
+      }
+      return {
+        action: 'UPDATE (AGENTS.md managed block refreshed for tier/lang; user content preserved)',
+        content: updated,
+      };
+    }
     return { action: 'SKIP (AGENTS.md already contains managed framework entry)', content: existingText };
   }
-  const sep = existingText.length === 0 ? '' : existingText.endsWith('\n\n') ? '' : existingText.endsWith('\n') ? '\n' : '\n\n';
+
+  if (hasLegacyV10HeadingOutsideFence(existingText)) {
+    if (force && tierOrLangChanged) {
+      if (legacyFullV10 && freshAgentsMd && normalizeLF(existingText).trim() === normalizeLF(legacyFullV10).trim()) {
+        return {
+          action: 'UPDATE (upgraded unmodified V1.0 AGENTS.md to managed block)',
+          content: freshAgentsMd,
+        };
+      }
+      return {
+        action: 'APPEND (preserved existing V1.0 AGENTS.md verbatim and appended managed block)',
+        content: appendManagedBlockVerbatim(existingText, managedBlock),
+      };
+    }
+    return { action: 'SKIP (AGENTS.md already contains V1.0 framework entry)', content: existingText };
+  }
+
   return {
     action: 'APPEND (preserved existing AGENTS.md content)',
-    content: existingText + sep + managedBlock,
+    content: appendManagedBlockVerbatim(existingText, managedBlock),
   };
 }
 
-function mergeAgentsForUpgrade(existingText, managedBlock, force) {
-  const range = findManagedBlockRange(existingText);
-  if (range) {
-    const updated = existingText.slice(0, range.start) + managedBlock + existingText.slice(range.end);
+function mergeAgentsForUpgrade(existingText, managedBlock, options = {}) {
+  const { freshAgentsMd = null, legacyFullV10 = null } = options;
+  const span = findManagedFenceSpan(existingText);
+  if (span) {
+    const updated = existingText.slice(0, span.start) + managedBlock + existingText.slice(span.end);
     if (normalizeLF(updated) === normalizeLF(existingText)) {
       return { action: 'UP_TO_DATE (AGENTS.md managed block unchanged)', content: null };
     }
     return { action: 'UPDATE (AGENTS.md managed block refreshed; user content preserved)', content: updated };
   }
 
-  const normalizedExisting = normalizeLF(existingText);
-  const legacyMatch = LEGACY_V10_AGENTS_HEADING_RE.exec(normalizedExisting);
-  if (legacyMatch) {
-    if (!force) {
-      return { action: 'UP_TO_DATE (legacy V1.0 AGENTS.md entry preserved; pass --force to migrate block)', content: null };
-    }
-    const prefix = normalizedExisting.slice(0, legacyMatch.index);
-    const sep = prefix.length === 0 ? '' : prefix.endsWith('\n\n') ? '' : prefix.endsWith('\n') ? '\n' : '\n\n';
+  // Unfenced AGENTS.md (legacy V1.0 or custom): NEVER truncate to EOF!
+  if (legacyFullV10 && freshAgentsMd && normalizeLF(existingText).trim() === normalizeLF(legacyFullV10).trim()) {
     return {
-      action: 'FORCE_UPDATE (migrated legacy V1.0 AGENTS.md section to managed block)',
-      content: prefix + sep + managedBlock,
+      action: 'UPDATE (upgraded unmodified V1.0 AGENTS.md to managed block)',
+      content: freshAgentsMd,
     };
   }
 
-  const sep = existingText.length === 0 ? '' : existingText.endsWith('\n\n') ? '' : existingText.endsWith('\n') ? '\n' : '\n\n';
   return {
-    action: 'APPEND (preserved existing AGENTS.md content)',
-    content: existingText + sep + managedBlock,
+    action: 'APPEND (preserved existing AGENTS.md content verbatim and appended managed block)',
+    content: appendManagedBlockVerbatim(existingText, managedBlock),
   };
 }
 
@@ -585,12 +700,21 @@ function customizeHarnessConfig(renderedJsonText, tier, lang) {
 }
 
 /**
- * Lossless field-level sync of existing harness.config.json when --tier or --lang
- * is explicitly changed during upgrade: updates tier/lang & framework default protected
- * entries while preserving 100% of user custom fields (projectName, sqlBaselineManifest,
- * custom sha256/prefix modes, and custom extra protectedReferenceFiles).
+ * Lossless field-level sync of existing harness.config.json:
+ * - When `syncTierAndLang` is true, updates frameworkVersion/frameworkTier/frameworkLang,
+ *   boundaryDisclaimer (if explicitLang), and framework default protectedReferenceFiles
+ *   while preserving 100% of custom fields & custom entries.
+ * - Whenever `updatedManagedContents` contains a file that is protected via mode 'sha256',
+ *   refreshes its sha256 to match the framework-updated content so subsequent `verify` passes.
  */
-function syncHarnessConfigLossless(existingJsonText, tier, lang, explicitLang) {
+function syncHarnessConfigLossless(existingJsonText, options) {
+  const {
+    tier,
+    lang,
+    syncTierAndLang = false,
+    explicitLang = false,
+    updatedManagedContents = new Map(),
+  } = options;
   let cfg;
   try {
     cfg = JSON.parse(existingJsonText);
@@ -601,36 +725,59 @@ function syncHarnessConfigLossless(existingJsonText, tier, lang, explicitLang) {
     throw new Error('Malformed scripts/harness/harness.config.json: expected JSON object');
   }
 
-  cfg.frameworkVersion = FRAMEWORK_VERSION;
-  cfg.frameworkTier = tier;
-  cfg.frameworkLang = lang;
-  if (explicitLang) {
-    cfg.boundaryDisclaimer = getBoundaryDisclaimer(lang);
+  if (syncTierAndLang) {
+    cfg.frameworkVersion = FRAMEWORK_VERSION;
+    cfg.frameworkTier = tier;
+    cfg.frameworkLang = lang;
+    if (explicitLang) {
+      cfg.boundaryDisclaimer = getBoundaryDisclaimer(lang);
+    }
+
+    const existingEntries = Array.isArray(cfg.protectedReferenceFiles) ? cfg.protectedReferenceFiles : [];
+    const existingByPath = new Map();
+    const customEntries = [];
+    for (const item of existingEntries) {
+      const p =
+        typeof item === 'string' ? item.trim() : item && typeof item.path === 'string' ? item.path.trim() : null;
+      if (!p) continue;
+      if (FRAMEWORK_DEFAULT_PROTECTED_PATHS.includes(p)) {
+        existingByPath.set(p, item);
+      } else {
+        customEntries.push(item);
+      }
+    }
+
+    const desiredDefaults = getDefaultProtectedEntries(tier, lang);
+    const mergedProtected = desiredDefaults.map((defItem) => {
+      const prev = existingByPath.get(defItem.path);
+      if (prev && typeof prev === 'object' && prev.mode && prev.mode !== 'nonEmpty') {
+        return { ...prev };
+      }
+      return defItem;
+    });
+
+    cfg.protectedReferenceFiles = [...mergedProtected, ...customEntries];
   }
 
-  const existingEntries = Array.isArray(cfg.protectedReferenceFiles) ? cfg.protectedReferenceFiles : [];
-  const existingByPath = new Map();
-  const customEntries = [];
-  for (const item of existingEntries) {
-    const p = typeof item === 'string' ? item.trim() : item && typeof item.path === 'string' ? item.path.trim() : null;
-    if (!p) continue;
-    if (FRAMEWORK_DEFAULT_PROTECTED_PATHS.includes(p)) {
-      existingByPath.set(p, item);
-    } else {
-      customEntries.push(item);
-    }
+  // Refresh sha256 hashes for any framework-updated managed files already locked with mode 'sha256'
+  if (Array.isArray(cfg.protectedReferenceFiles) && updatedManagedContents.size > 0) {
+    cfg.protectedReferenceFiles = cfg.protectedReferenceFiles.map((item) => {
+      if (
+        item &&
+        typeof item === 'object' &&
+        item.mode === 'sha256' &&
+        typeof item.path === 'string' &&
+        updatedManagedContents.has(item.path.trim())
+      ) {
+        return {
+          ...item,
+          sha256: sha256LF(updatedManagedContents.get(item.path.trim())),
+        };
+      }
+      return item;
+    });
   }
 
-  const desiredDefaults = getDefaultProtectedEntries(tier, lang);
-  const mergedProtected = desiredDefaults.map((defItem) => {
-    const prev = existingByPath.get(defItem.path);
-    if (prev && typeof prev === 'object' && prev.mode && prev.mode !== 'nonEmpty') {
-      return prev; // Preserve user-hardened sha256 / prefixLinesSha256 lock
-    }
-    return defItem;
-  });
-
-  cfg.protectedReferenceFiles = [...mergedProtected, ...customEntries];
   return JSON.stringify(cfg, null, 2) + '\n';
 }
 
@@ -669,8 +816,10 @@ function buildManagedPlan({ targetRoot, vars, tier, lang, ides }) {
 
     const raw = fs.readFileSync(srcAbs, 'utf8');
     let content;
+    let legacyFullV10 = null;
 
     if (rel === 'AGENTS.md') {
+      legacyFullV10 = replacePlaceholders(raw, vars);
       content = buildFreshAgentsMd(vars, tier, lang);
     } else if (rel === 'CLAUDE.md' && lang === 'en') {
       content = buildEnglishClaudeMd(vars, tier);
@@ -687,6 +836,7 @@ function buildManagedPlan({ targetRoot, vars, tier, lang, ides }) {
       destAbs: path.join(targetRoot, rel),
       content,
       managedBlock: rel === 'AGENTS.md' ? agentsManagedBlock : null,
+      legacyFullV10,
       checkPlaceholders: true,
       isManagedTemplate: !isUserProtectedAsset(rel),
     });
@@ -1023,21 +1173,58 @@ export function runInitCommand(argv, defaults = {}) {
     return 2;
   }
 
-  // Build in-memory write operations plan
+  // Build in-memory write operations plan (process harness.config.json last so sha256 refresh sees updated files)
   const actions = [];
   const pendingWrites = [];
   const managedFileHashes = {};
+  const updatedManagedContents = new Map();
+  const tierOrLangChanged = Boolean(
+    existingMeta && (tier !== existingMeta.tier || lang !== existingMeta.lang)
+  );
+  const orderedPlan = [
+    ...plan.filter((item) => item.rel !== 'scripts/harness/harness.config.json'),
+    ...plan.filter((item) => item.rel === 'scripts/harness/harness.config.json'),
+  ];
 
-  for (const item of plan) {
+  for (const item of orderedPlan) {
     const exists = fs.existsSync(item.destAbs);
     let action = 'CREATE';
     let finalContent = item.content;
 
     if (exists && item.rel === 'AGENTS.md') {
       const existingText = fs.readFileSync(item.destAbs, 'utf8');
-      const merged = mergeAgentsForInit(existingText, item.managedBlock);
+      const merged = mergeAgentsForInit(existingText, item.managedBlock, {
+        force: opts.force,
+        tierOrLangChanged,
+        freshAgentsMd: item.content,
+        legacyFullV10: item.legacyFullV10,
+      });
       action = merged.action;
       finalContent = merged.content;
+    } else if (exists && item.rel === 'scripts/harness/harness.config.json') {
+      if (opts.force && (tierOrLangChanged || updatedManagedContents.size > 0)) {
+        try {
+          const currentJson = fs.readFileSync(item.destAbs, 'utf8');
+          const syncedJson = syncHarnessConfigLossless(currentJson, {
+            tier,
+            lang,
+            syncTierAndLang: tierOrLangChanged,
+            explicitLang: Boolean(existingMeta && lang !== existingMeta.lang),
+            updatedManagedContents,
+          });
+          if (normalizeLF(syncedJson) === normalizeLF(currentJson)) {
+            action = 'PROTECTED_SKIP (user business asset or harness config preserved)';
+          } else {
+            action = 'SYNC_MERGE (tier/lang or managed sha256 synced; custom harness settings preserved)';
+            finalContent = syncedJson;
+          }
+        } catch (err) {
+          process.stderr.write(`[INIT ERROR] ${err.message}\n`);
+          return 2;
+        }
+      } else {
+        action = 'PROTECTED_SKIP (user business asset or harness config preserved)';
+      }
     } else if (exists && isUserProtectedAsset(item.rel)) {
       action = 'PROTECTED_SKIP (user business asset or harness config preserved)';
     } else if (exists && !opts.force) {
@@ -1051,8 +1238,17 @@ export function runInitCommand(argv, defaults = {}) {
       managedFileHashes[item.rel] = sha256LF(item.content);
     }
 
-    if (action === 'CREATE' || action === 'OVERWRITE' || action.startsWith('APPEND')) {
+    if (
+      action === 'CREATE' ||
+      action === 'OVERWRITE' ||
+      action.startsWith('APPEND') ||
+      action.startsWith('UPDATE') ||
+      action.startsWith('SYNC_MERGE')
+    ) {
       pendingWrites.push({ destAbs: item.destAbs, content: finalContent });
+      if (item.rel !== 'scripts/harness/harness.config.json') {
+        updatedManagedContents.set(item.rel, finalContent);
+      }
     }
   }
 
@@ -1278,38 +1474,54 @@ export function runUpgradeCommand(argv) {
   const actions = [];
   const pendingWrites = [];
   const nextManagedHashes = { ...previousHashes };
+  const updatedManagedContents = new Map();
   const existingUserAssets = discoverExistingUserAssets(targetRoot);
   const seenRels = new Set();
 
-  for (const item of plan) {
+  // Process harness.config.json last so sha256 refresh sees all framework-updated managed files
+  const orderedPlan = [
+    ...plan.filter((item) => item.rel !== 'scripts/harness/harness.config.json'),
+    ...plan.filter((item) => item.rel === 'scripts/harness/harness.config.json'),
+  ];
+
+  for (const item of orderedPlan) {
     seenRels.add(item.rel);
     const exists = fs.existsSync(item.destAbs);
 
-    // Special lossless field-level sync for scripts/harness/harness.config.json when --tier or --lang changes
+    // Lossless field-level sync for scripts/harness/harness.config.json when tier/lang changes or sha256-locked managed files updated
     if (item.rel === 'scripts/harness/harness.config.json') {
       if (!exists) {
         actions.push({ rel: item.rel, action: 'ADD (missing harness config)' });
         pendingWrites.push({ destAbs: item.destAbs, content: item.content });
-      } else if (explicitTierOrLangChange || opts.tier !== null || opts.lang !== null) {
-        let syncedJson;
-        try {
-          const currentJson = fs.readFileSync(item.destAbs, 'utf8');
-          syncedJson = syncHarnessConfigLossless(currentJson, tier, lang, opts.lang !== null);
-          if (normalizeLF(syncedJson) === normalizeLF(currentJson)) {
-            actions.push({ rel: item.rel, action: 'PROTECTED_SKIP (harness config already aligned)' });
-          } else {
-            actions.push({
-              rel: item.rel,
-              action: 'SYNC_MERGE (tier/lang fields synced; custom harness settings preserved)',
-            });
-            pendingWrites.push({ destAbs: item.destAbs, content: syncedJson });
-          }
-        } catch (err) {
-          process.stderr.write(`[UPGRADE ERROR] ${err.message}\n`);
-          return 2;
-        }
       } else {
-        actions.push({ rel: item.rel, action: 'PROTECTED_SKIP (user harness config never overwritten)' });
+        const shouldSyncTierOrLang = explicitTierOrLangChange || opts.tier !== null || opts.lang !== null;
+        if (shouldSyncTierOrLang || updatedManagedContents.size > 0) {
+          let syncedJson;
+          try {
+            const currentJson = fs.readFileSync(item.destAbs, 'utf8');
+            syncedJson = syncHarnessConfigLossless(currentJson, {
+              tier,
+              lang,
+              syncTierAndLang: shouldSyncTierOrLang,
+              explicitLang: opts.lang !== null,
+              updatedManagedContents,
+            });
+            if (normalizeLF(syncedJson) === normalizeLF(currentJson)) {
+              actions.push({ rel: item.rel, action: 'PROTECTED_SKIP (harness config already aligned)' });
+            } else {
+              actions.push({
+                rel: item.rel,
+                action: 'SYNC_MERGE (tier/lang or managed sha256 synced; custom harness settings preserved)',
+              });
+              pendingWrites.push({ destAbs: item.destAbs, content: syncedJson });
+            }
+          } catch (err) {
+            process.stderr.write(`[UPGRADE ERROR] ${err.message}\n`);
+            return 2;
+          }
+        } else {
+          actions.push({ rel: item.rel, action: 'PROTECTED_SKIP (user harness config never overwritten)' });
+        }
       }
       continue;
     }
@@ -1334,7 +1546,10 @@ export function runUpgradeCommand(argv) {
       writeContent = item.content;
     } else if (item.rel === 'AGENTS.md') {
       const currentText = fs.readFileSync(item.destAbs, 'utf8');
-      const merged = mergeAgentsForUpgrade(currentText, item.managedBlock, opts.force);
+      const merged = mergeAgentsForUpgrade(currentText, item.managedBlock, {
+        freshAgentsMd: item.content,
+        legacyFullV10: item.legacyFullV10,
+      });
       action = merged.action;
       writeContent = merged.content;
     } else {
@@ -1357,6 +1572,7 @@ export function runUpgradeCommand(argv) {
     if (writeContent !== null) {
       nextManagedHashes[item.rel] = newHash;
       pendingWrites.push({ destAbs: item.destAbs, content: writeContent });
+      updatedManagedContents.set(item.rel, writeContent);
     } else if (action === 'UP_TO_DATE') {
       nextManagedHashes[item.rel] = newHash;
     }

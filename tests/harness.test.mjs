@@ -454,7 +454,7 @@ test('[AC-003] Repository maintains 100% GitHub community health files', () => {
   }
 });
 
-test('[AC-004] Bilingual README.md & README.zh-CN.md cross-link with core sections and BUGFIX example four-piece', () => {
+test('[BR-CORE-002 / AC-004] Bilingual README.md & README.zh-CN.md cross-link with core sections and BUGFIX example four-piece', () => {
   const enReadme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
   const zhReadme = fs.readFileSync(path.join(REPO_ROOT, 'README.zh-CN.md'), 'utf8');
 
