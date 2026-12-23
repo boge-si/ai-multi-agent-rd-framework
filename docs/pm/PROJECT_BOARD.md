@@ -31,7 +31,7 @@
 
 | 任务编号 | 所属里程碑 | 任务名称 | 风险等级 | 唯一主负责人 | 分支 / 交付物 | 进展备注 |
 | --- | :---: | --- | :---: | :---: | --- | --- |
-| [`REQ-2026-001`](../../specs/REQ-2026-001/spec.md) | M1 | `v1.1.0` Open-Source Engineering & CLI Upgrade（跨平台 CI + `node --test` 单测 + 100% 社区健康文件 + 中英双语门面 + 统一 `ai-rd` CLI/三级预设/五种 IDE 桥接） | 中风险 | `Reviewer-Agent` | `feat/req-2026-001-v1.1-oss-upgrade` · PR `#1` · 冻结代码 `08c2aa9f` · [`specs/REQ-2026-001/`](../../specs/REQ-2026-001/spec.md) | 状态：`待审查`（已闭环缩进代码块第 0 列围栏防误判与双向冲突重试同步，38/38 单测与 4/4 Gates 全绿，待 `Reviewer-Agent` 与 `QA-Agent` 对 `08c2aa9f` 双签通过） |
+| [`REQ-2026-001`](../../specs/REQ-2026-001/spec.md) | M1 | `v1.1.0` Open-Source Engineering & CLI Upgrade（跨平台 CI + `node --test` 单测 + 100% 社区健康文件 + 中英双语门面 + 统一 `ai-rd` CLI/三级预设/五种 IDE 桥接） | 中风险 | `Owner` | `feat/req-2026-001-v1.1-oss-upgrade` · PR `#1` · 冻结代码 `08c2aa9f` · [`delivery-pack.md`](../../specs/REQ-2026-001/delivery-pack.md) | 状态：`待验收`（Gate 2 终验待合入；`Reviewer-Agent` 阶段 B 与 `QA-Agent` 独立测试双签 `🟢 通过` 0 P0/0 P1，38/38 单测、4/4 Gates 与 6/6 CI 全绿，请 `Owner` 拍板合入） |
 
 ---
 
