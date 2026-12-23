@@ -30,7 +30,7 @@
    - `scripts/init-project.mjs` 转发到 `runInitCommand()`，保持 V1.0 参数与中文默认变量 100% 向后兼容；
    - `scripts/cli/core.mjs` 内置中英双语默认变量表、三级预设（`enterprise` / `standard` / `lite`）、五种 IDE 薄桥接生成器（`CLAUDE.md`、`AGENTS.md`、`.cursor/rules/ai-rd-governance.mdc`、`.github/copilot-instructions.md`、`GEMINI.md`）、用户资产保护白名单与 LF 归一化 SHA-256 托管文件哈希记录（`.ai-rd-framework.json`）。
 3. **自动化回归与 CI 层（`tests/*.test.mjs` + `.github/workflows/ci.yml`）**：
-   - `tests/harness.test.mjs`（17 条）与 `tests/cli.test.mjs`（19 条），共 36 条纯 `node:test` 独立隔离沙箱用例；
+   - `tests/harness.test.mjs`（17 条）与 `tests/cli.test.mjs`（21 条），共 38 条纯 `node:test` 独立隔离沙箱用例；
    - `.github/workflows/ci.yml` 在 `ubuntu-latest` 与 `windows-latest` × Node `18/20/22` 矩阵上执行 `npm run verify -- --github`、`npm test` 与隔离临时目录 CLI 冒烟。
 
 ---
@@ -52,7 +52,7 @@
 | --- | --- | :---: | --- |
 | 包与 CLI | `package.json`、`bin/ai-rd.mjs`、`scripts/cli/core.mjs`、`scripts/init-project.mjs` | 新增 / 修改 | 零依赖 `npx` CLI、三级预设、五 IDE 桥接、安全升级与 V1.0 兼容入口 |
 | Harness 增强 | `scripts/harness/check-governance-and-specs.mjs`、`scripts/harness/harness.config.json`、`scripts/harness/README.md` | 修改 | 新增 `--github` PR 注解与可编程导出，保持纯只读零子进程 |
-| 单测与 CI | `tests/harness.test.mjs`、`tests/cli.test.mjs`、`.github/workflows/ci.yml` | 新增 | 36 条 `node:test` 正反向回归用例（含目录+文件字节快照）与跨平台 CI 矩阵 |
+| 单测与 CI | `tests/harness.test.mjs`、`tests/cli.test.mjs`、`.github/workflows/ci.yml` | 新增 | 38 条 `node:test` 正反向回归用例（含目录+文件字节快照与双向冲突重试）与跨平台 CI 矩阵 |
 | 治理标准与技能 | `docs/governance/standards/testing.md`、`skills/testcase-and-verify/SKILL.md` 及对应 `starter-templates/` 镜像 | 修改 | 澄清同仓自举冻结代码 Commit SHA 与纯交付证据/看板提交 HEAD SHA 契约 |
 | 社区健康度 | `CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`SECURITY.md`、`CHANGELOG.md`、`ROADMAP.md`、`.github/ISSUE_TEMPLATE/*.yml`、`.github/PULL_REQUEST_TEMPLATE.md` | 新增 | GitHub 100% 社区健康标准全套文件 |
 | 双语文档与样板 | `README.md`、`README.zh-CN.md`、`specs/_examples/BUGFIX-2026-EXAMPLE-01/*.md` | 修改 / 新增 | 英文主首页、简体中文首页与 Fail-before-fix 缺陷修复四件套样板 |
