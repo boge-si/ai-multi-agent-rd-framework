@@ -1,0 +1,125 @@
+{
+  "schemaVersion": "1.0",
+  "projectName": "{{PROJECT_NAME}}",
+  "repoRoot": "../..",
+  "sqlDir": "{{SQL_DIR}}",
+  "sqlBaselineManifest": null,
+  "businessRulesIndex": "docs/business-rules/INDEX.md",
+  "businessRulesModulesDir": "docs/business-rules/modules",
+  "specsDir": "specs",
+  "specsSkipDirs": [
+    "_templates"
+  ],
+  "specsContainerDirs": [
+    "_examples"
+  ],
+  "protectedReferenceFiles": [
+    {
+      "path": "AGENTS.md",
+      "mode": "nonEmpty",
+      "description": "根目录工程准则与多智能体框架入口（存量项目可改为 prefixLinesSha256 锁定前 N 行）"
+    },
+    {
+      "path": "docs/governance/TEAM.md",
+      "mode": "nonEmpty",
+      "description": "团队治理总则与企业生产 6 条硬红线"
+    },
+    {
+      "path": "docs/governance/RACI.md",
+      "mode": "nonEmpty",
+      "description": "RACI 职责矩阵与 11 状态标准流转"
+    }
+  ],
+  "ignoredWalkDirs": [
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    ".claude",
+    ".idea",
+    ".vscode",
+    "build",
+    "out",
+    "coverage"
+  ],
+  "secretScanExcludedRelPaths": [
+    "scripts/harness/check-governance-and-specs.mjs",
+    "scripts/harness/harness.config.json"
+  ],
+  "binaryExtensions": [
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".ico",
+    ".svg",
+    ".pdf",
+    ".zip",
+    ".jar",
+    ".war",
+    ".class",
+    ".gz",
+    ".tar",
+    ".7z",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
+    ".otf",
+    ".mp3",
+    ".mp4",
+    ".mov",
+    ".avi",
+    ".xlsx",
+    ".xls",
+    ".docx",
+    ".pptx",
+    ".exe",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".bin",
+    ".dat"
+  ],
+  "maxSecretScanFileBytes": 2097152,
+  "secretPatterns": [
+    {
+      "id": "PEM_PRIVATE_KEY",
+      "label": "PEM plaintext private key block",
+      "pattern": "-----BEGIN\\s+(?:RSA\\s+|EC\\s+|DSA\\s+|OPENSSH\\s+|PGP\\s+)?PRIVATE KEY-----",
+      "flags": ""
+    },
+    {
+      "id": "API_KEY_SK_PREFIX",
+      "label": "High-entropy sk-* API key",
+      "pattern": "\\bsk-(?:proj-|ant-api\\d{2}-)?[A-Za-z0-9_-]{24,}\\b",
+      "flags": ""
+    },
+    {
+      "id": "GITHUB_TOKEN",
+      "label": "GitHub personal/OAuth/server token",
+      "pattern": "\\bgh[pousr]_[A-Za-z0-9]{30,}\\b",
+      "flags": ""
+    },
+    {
+      "id": "AWS_ACCESS_KEY",
+      "label": "AWS Access Key ID",
+      "pattern": "\\bAKIA[0-9A-Z]{16}\\b",
+      "flags": ""
+    },
+    {
+      "id": "IM_BOT_LIVE_WEBHOOK",
+      "label": "Enterprise IM bot live webhook key",
+      "pattern": "https://qyapi\\.weixin\\.qq\\.com/cgi-bin/webhook/send\\?key=[0-9a-fA-F-]{16,}",
+      "flags": ""
+    },
+    {
+      "id": "JDBC_PLAINTEXT_PASSWORD",
+      "label": "JDBC URL with hardcoded plaintext password",
+      "pattern": "jdbc:mysql://[^\\s\"'`]*[?&]password=(?!\\$\\{|<|your_|example|placeholder|changeme|xxx|test\\b)[^\\s&\"'`]{6,}",
+      "flags": "i"
+    }
+  ],
+  "boundaryDisclaimer": "本脚本仅验证文档契约、生产红线与结构化追溯完整性，不替代 QA 对测试用例断言有效性的独立人工复核（verification.md §2.1）及 Reviewer 的语义审查。"
+}
