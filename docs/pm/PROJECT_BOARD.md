@@ -31,7 +31,7 @@
 
 | 任务编号 | 所属里程碑 | 任务名称 | 风险等级 | 唯一主负责人 | 分支 / 交付物 | 进展备注 |
 | --- | :---: | --- | :---: | :---: | --- | --- |
-| [`REQ-2026-001`](../../specs/REQ-2026-001/spec.md) | M1 | `v1.1.0` Open-Source Engineering & CLI Upgrade（跨平台 CI + `node --test` 单测 + 100% 社区健康文件 + 中英双语门面 + 统一 `ai-rd` CLI/三级预设/五种 IDE 桥接） | 中风险 | `Reviewer-Agent` | `feat/req-2026-001-v1.1-oss-upgrade` · PR `#1` · [`specs/REQ-2026-001/`](../../specs/REQ-2026-001/spec.md) | 状态：`待审查`（代码与四件套已提交 PR `#1` 且本地 Gate 1~4 与单测全绿，等待 `Reviewer-Agent` 阶段 B 独立审查与 `QA-Agent` 独立测试验证） |
+| [`REQ-2026-001`](../../specs/REQ-2026-001/spec.md) | M1 | `v1.1.0` Open-Source Engineering & CLI Upgrade（跨平台 CI + `node --test` 单测 + 100% 社区健康文件 + 中英双语门面 + 统一 `ai-rd` CLI/三级预设/五种 IDE 桥接） | 中风险 | `Reviewer-Agent` | `feat/req-2026-001-v1.1-oss-upgrade` · PR `#1` · 冻结代码 `1d1e83df` · [`specs/REQ-2026-001/`](../../specs/REQ-2026-001/spec.md) | 状态：`待审查`（首轮独立审查与双路 QA 全部 P0/P1/P2 发现项已修复闭环，33/33 单测与 4/4 Gates 全绿，等待 `Reviewer-Agent` 复审与 `QA-Agent` 终验确认） |
 
 ---
 
