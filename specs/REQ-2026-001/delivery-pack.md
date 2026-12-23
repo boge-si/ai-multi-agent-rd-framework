@@ -8,7 +8,7 @@
 
 - **需求编号与名称**：`REQ-2026-001` — `boge-si/ai-multi-agent-rd-framework` V1.1 开源工程化自举升级
 - **风险等级**：`中风险`（零第三方依赖、零破坏既有受保护文件 SHA-256、零数据库变更）
-- **功能分支与 PR**：`feat/req-2026-001-v1.1-oss-upgrade`（Pull Request `#1`，基线 `b29853dfeffdbd069d432e9a4444fe982ae4b61a`，冻结代码 Commit 见 [`verification.md`](verification.md)）
+- **功能分支与 PR**：`feat/req-2026-001-v1.1-oss-upgrade`（Pull Request `#1`，基线 `b29853dfeffdbd069d432e9a4444fe982ae4b61a`，被审冻结代码 Commit `d8b485f302a32cb27ec8d7dbdf47d0fb4a8b2e78`）
 - **四大核心工程模块交付**：
   1. **统一 `npx` CLI 与多 IDE 薄桥接**：新增零依赖 `package.json`、`bin/ai-rd.mjs`（`init` / `verify` / `doctor` / `upgrade`）、`scripts/cli/core.mjs` 与 V1.0 兼容入口 `scripts/init-project.mjs`；支持三级预设（`enterprise`/`standard`/`lite`）、五种 AI 工具薄桥接（Claude / Codex / Cursor / Copilot / Gemini）、中英双语模板与保护用户资产的安全升级；Harness 新增 `--github` PR 注解输出。
   2. **零依赖单测套件与跨平台 CI**：新增 22 条纯 `node:test` 正反向沙箱测试（`tests/harness.test.mjs`、`tests/cli.test.mjs`）及 `.github/workflows/ci.yml`（Ubuntu/Windows × Node 18/20/22 矩阵 + 临时目录 CLI 冒烟）。
