@@ -18,6 +18,7 @@
  *   node scripts/harness/check-governance-and-specs.mjs --config scripts/harness/harness.config.json
  *   node scripts/harness/check-governance-and-specs.mjs --spec specs/_examples/REQ-2026-EXAMPLE-01
  *   node scripts/harness/check-governance-and-specs.mjs --json
+ *   node scripts/harness/check-governance-and-specs.mjs --github
  */
 
 import fs from 'node:fs';
@@ -1335,11 +1336,13 @@ function runGate4(ctx, specArg, brRegistry) {
 }
 
 function parseCliArgs(argv) {
-  const args = { spec: null, config: null, json: false, help: false };
+  const args = { spec: null, config: null, json: false, github: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--json') {
       args.json = true;
+    } else if (token === '--github') {
+      args.github = true;
     } else if (token === '--help' || token === '-h') {
       args.help = true;
     } else if (token === '--spec') {
@@ -1426,25 +1429,92 @@ function printHumanReport(report) {
   process.stdout.write(lines.join('\n') + '\n');
 }
 
-function main() {
+function escapeGitHubAnnotationValue(value) {
+  return String(value)
+    .replace(/%/g, '%25')
+    .replace(/\r/g, '%0D')
+    .replace(/\n/g, '%0A');
+}
+
+function escapeGitHubAnnotationProperty(value) {
+  return escapeGitHubAnnotationValue(value)
+    .replace(/:/g, '%3A')
+    .replace(/,/g, '%2C');
+}
+
+function parseIssueLocation(rawFile) {
+  const str = String(rawFile || '');
+  const singleLineMatch = str.match(/^(.*):(\d+)$/);
+  if (singleLineMatch) {
+    return { file: singleLineMatch[1], line: singleLineMatch[2] };
+  }
+  const rangeMatch = str.match(/^(.*):(\d+)-(\d+)$/);
+  if (rangeMatch) {
+    return { file: rangeMatch[1], line: rangeMatch[2] };
+  }
+  return { file: str, line: null };
+}
+
+function formatGitHubAnnotations(report) {
+  const lines = [];
+  for (const gate of report.gates) {
+    for (const issue of gate.issues) {
+      const loc = parseIssueLocation(issue.file);
+      const fileProp = escapeGitHubAnnotationProperty(loc.file);
+      const lineProp = loc.line ? `,line=${loc.line}` : '';
+      const message = escapeGitHubAnnotationValue(`[${issue.gate}] ${issue.message}`);
+      lines.push(`::error file=${fileProp}${lineProp}::${message}`);
+    }
+  }
+  return lines;
+}
+
+export function evaluateHarness(options = {}) {
+  const configAbsPath = resolveConfigPath(options.config || null);
+  const ctx = createRepoContext(configAbsPath);
+
+  const g1 = runGate1(ctx);
+  const g2 = runGate2(ctx);
+  const g3Full = runGate3(ctx);
+  const { brRegistry, ...g3 } = g3Full;
+  const g4 = runGate4(ctx, options.spec || null, brRegistry);
+
+  const gates = [g1, g2, g3, g4];
+  const totalIssues = gates.reduce((sum, g) => sum + g.issues.length, 0);
+  const passed = totalIssues === 0;
+
+  return {
+    project: ctx.config.projectName,
+    configPath: ctx.relFromRoot(configAbsPath),
+    mode: options.spec ? `spec (${options.spec})` : 'full-repository',
+    passed,
+    exitCode: passed ? 0 : 1,
+    totalIssues,
+    boundaryDisclaimer: ctx.config.boundaryDisclaimer,
+    gates,
+  };
+}
+
+export function runHarnessCli(argv) {
   let cli;
   try {
-    cli = parseCliArgs(process.argv.slice(2));
+    cli = parseCliArgs(argv);
   } catch (err) {
     process.stderr.write(`[HARNESS ERROR] ${err.message}\n`);
-    process.exit(2);
+    return 2;
   }
 
   if (cli.help) {
     process.stdout.write(
       [
         'Usage:',
-        '  node scripts/harness/check-governance-and-specs.mjs [--config <path>] [--spec <dir>] [--json]',
+        '  node scripts/harness/check-governance-and-specs.mjs [--config <path>] [--spec <dir>] [--json] [--github]',
         '',
         'Options:',
         '  --config <path>  Path to harness.config.json (default: scripts/harness/harness.config.json)',
         '  --spec <dir>     Validate a single Spec directory (relative to repoRoot)',
         '  --json           Output structured JSON report to stdout (read-only, zero disk writes)',
+        '  --github         Emit GitHub Actions ::error annotations for each violation',
         '  -h, --help       Show this help message',
         '',
         'Exit codes:',
@@ -1453,42 +1523,26 @@ function main() {
         '  2 = Fatal error (missing config/baseline manifest, unreadable file, invalid CLI args)',
       ].join('\n') + '\n'
     );
-    process.exit(0);
+    return 0;
   }
 
   let projectName = 'unknown';
   try {
-    const configAbsPath = resolveConfigPath(cli.config);
-    const ctx = createRepoContext(configAbsPath);
-    projectName = ctx.config.projectName;
-
-    const g1 = runGate1(ctx);
-    const g2 = runGate2(ctx);
-    const g3Full = runGate3(ctx);
-    const { brRegistry, ...g3 } = g3Full;
-    const g4 = runGate4(ctx, cli.spec, brRegistry);
-
-    const gates = [g1, g2, g3, g4];
-    const totalIssues = gates.reduce((sum, g) => sum + g.issues.length, 0);
-    const passed = totalIssues === 0;
-
-    const report = {
-      project: ctx.config.projectName,
-      configPath: ctx.relFromRoot(configAbsPath),
-      mode: cli.spec ? `spec (${cli.spec})` : 'full-repository',
-      passed,
-      exitCode: passed ? 0 : 1,
-      totalIssues,
-      boundaryDisclaimer: ctx.config.boundaryDisclaimer,
-      gates,
-    };
+    const report = evaluateHarness({ config: cli.config, spec: cli.spec });
+    projectName = report.project;
 
     if (cli.json) {
       process.stdout.write(JSON.stringify(report, null, 2) + '\n');
     } else {
       printHumanReport(report);
+      if (cli.github) {
+        const annotations = formatGitHubAnnotations(report);
+        if (annotations.length > 0) {
+          process.stdout.write(annotations.join('\n') + '\n');
+        }
+      }
     }
-    process.exit(report.exitCode);
+    return report.exitCode;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (cli.json) {
@@ -1506,9 +1560,23 @@ function main() {
       );
     } else {
       process.stderr.write(`[HARNESS FATAL - EXIT 2] ${message}\n`);
+      if (cli.github) {
+        process.stdout.write(`::error::[Harness Fatal] ${escapeGitHubAnnotationValue(message)}\n`);
+      }
     }
-    process.exit(2);
+    return 2;
   }
 }
 
-main();
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename);
+  } catch {
+    return path.resolve(process.argv[1]).toLowerCase() === path.resolve(__filename).toLowerCase();
+  }
+}
+
+if (isMainModule()) {
+  process.exit(runHarnessCli(process.argv.slice(2)));
+}

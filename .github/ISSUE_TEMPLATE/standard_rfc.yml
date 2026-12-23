@@ -1,0 +1,46 @@
+name: Standard / Governance RFC
+description: Propose a new governance rule, Harness gate enhancement, IDE adapter, or shared Skill.
+title: "[RFC]: "
+labels: ["rfc", "enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this RFC form to propose changes to the multi-agent governance standard, CLI, Harness gates, or shared Skills.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Proposal Area
+      options:
+        - Governance Standard / Workflow / RACI
+        - Harness Gate Enhancement (Gate 1-4)
+        - Unified CLI / Tier / IDE Adapter
+        - New Cross-Agent Shared Skill
+        - Documentation / Example Spec
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem Statement & Motivation
+      description: What real-world multi-agent engineering risk or friction does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: Outline the proposed rules, CLI options, file changes, or gate behavior.
+    validations:
+      required: true
+  - type: checkboxes
+    id: redlines
+    attributes:
+      label: Engineering Redline Compatibility
+      options:
+        - label: Preserves zero runtime/dev external dependencies (Node.js >= 18 built-ins only)
+          required: true
+        - label: Preserves strictly read-only, zero-subprocess Harness execution
+          required: true
+        - label: Preserves Single Source of Truth (no duplicated business rules across IDE bridges/Skills)
+          required: true

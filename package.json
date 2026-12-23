@@ -1,0 +1,52 @@
+{
+  "name": "ai-multi-agent-rd-framework",
+  "version": "1.1.0",
+  "description": "Enterprise AI Multi-Agent R&D Standard, Governance Templates, Multi-IDE Bridges, and Zero-Dependency Read-Only Harness",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boge-si/ai-multi-agent-rd-framework.git"
+  },
+  "homepage": "https://github.com/boge-si/ai-multi-agent-rd-framework#readme",
+  "bugs": {
+    "url": "https://github.com/boge-si/ai-multi-agent-rd-framework/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "multi-agent",
+    "governance",
+    "spec-driven-development",
+    "claude-code",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "harness",
+    "zero-dependencies"
+  ],
+  "bin": {
+    "ai-multi-agent-rd-framework": "./bin/ai-rd.mjs",
+    "ai-rd": "./bin/ai-rd.mjs"
+  },
+  "files": [
+    "bin/",
+    "scripts/",
+    "starter-templates/",
+    "skills/",
+    "docs/",
+    "specs/",
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "verify": "node scripts/harness/check-governance-and-specs.mjs",
+    "test": "node --test tests/harness.test.mjs tests/cli.test.mjs",
+    "doctor": "node bin/ai-rd.mjs doctor"
+  }
+}

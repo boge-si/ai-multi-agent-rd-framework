@@ -27,6 +27,9 @@ node scripts/harness/check-governance-and-specs.mjs --spec specs/_examples/REQ-2
 # 4. 输出结构化 JSON 报告（适用于 CI/CD 流水线或 Agent 自动解析，同样零文件写入）
 node scripts/harness/check-governance-and-specs.mjs --json
 node scripts/harness/check-governance-and-specs.mjs --spec specs/_examples/REQ-2026-EXAMPLE-01 --json
+
+# 5. 在 GitHub Actions 中附加 ::error 注解高亮 PR 文件级违规
+node scripts/harness/check-governance-and-specs.mjs --github
 ```
 
 ### 退出码规范（Exit Codes）
