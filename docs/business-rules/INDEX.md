@@ -65,11 +65,11 @@ BR-<模块缩写>-<三位序号>
 
 ## 5. 业务域目录与规则统计总表
 
-> 本仓库已内置 `CORE` 通用参考规则模块（含 `BR-CORE-001` 与 `BR-CORE-002` 两条已确认规则），配合标杆案例 [`REQ-2026-EXAMPLE-01`](../../specs/_examples/REQ-2026-EXAMPLE-01/spec.md) 展示完整的 Gate 3 与 Gate 4 追溯闭环。企业落地时按真实业务域（如 `AUTH`、`ORDER`、`PAY`、`AUDIT`、`SYS`）持续扩展。
+> 本仓库已内置 `CORE` 通用参考规则模块（含 `BR-CORE-001`~`BR-CORE-005` 五条已确认规则），配合标杆案例 [`REQ-2026-EXAMPLE-01`](../../specs/_examples/REQ-2026-EXAMPLE-01/spec.md)、[`BUGFIX-2026-EXAMPLE-01`](../../specs/_examples/BUGFIX-2026-EXAMPLE-01/spec.md) 与正式自举需求 [`REQ-2026-001`](../../specs/REQ-2026-001/spec.md) 展示完整的 Gate 3 与 Gate 4 追溯闭环。企业落地时按真实业务域（如 `AUTH`、`ORDER`、`PAY`、`AUDIT`、`SYS`）持续扩展。
 
 | 批次 | 模块缩写 | 业务模块名称 | 规则文件 | 主要代码入口（前端 / 后端） | 规则统计（`🟢/🟡/🔴` + `⚪`归档） | 当前状态 |
 | :---: | :---: | --- | --- | --- | :---: | --- |
-| 参考基线 | `CORE` | 核心公共业务底座（权限安全 / 导出审计通用规则） | [`modules/CORE.md`](modules/CORE.md) | `frontend/` / `backend/` | 2 条（`🟢 2 / 🟡 0 / 🔴 0`，`⚪ 0`） | 🟢 基线已确认 |
+| 参考基线 + V1.1 自举 | `CORE` | 核心公共业务底座（安全导出审计 + 零依赖门禁/CLI/多 IDE 桥接规则） | [`modules/CORE.md`](modules/CORE.md) | `bin/` / `scripts/` / `tests/` | 5 条（`🟢 5 / 🟡 0 / 🔴 0`，`⚪ 0`） | 🟢 基线已确认 |
 
 ---
 

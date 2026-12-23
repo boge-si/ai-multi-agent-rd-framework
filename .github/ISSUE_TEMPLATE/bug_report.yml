@@ -1,0 +1,49 @@
+name: Bug Report
+description: Report a defect in the ai-rd CLI, read-only Harness gates, starter templates, or documentation.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please share minimal reproduction steps (without any real credentials or private production data).
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Harness Engine (scripts/harness/check-governance-and-specs.mjs)
+        - Unified CLI (bin/ai-rd.mjs / scripts/cli/core.mjs)
+        - Starter Templates (starter-templates/)
+        - Governance Docs / Standards / Skills
+        - GitHub Actions CI / Tests
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Clear description of the bug and how it differs from expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps
+      placeholder: |
+        1. Run `node bin/ai-rd.mjs ...`
+        2. Observe exit code / output
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment (OS & Node.js version)
+      placeholder: "e.g., Windows 11 / Ubuntu 24.04, Node.js v20.18.0"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Output / Exit Code
+      render: shell

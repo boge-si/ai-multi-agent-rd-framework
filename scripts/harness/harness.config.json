@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "projectName": "Enterprise AI Multi-Agent R&D Standard & Starter Framework V1.0",
+  "projectName": "Enterprise AI Multi-Agent R&D Standard & Starter Framework V1.1",
   "repoRoot": "../..",
   "sqlDir": "backend/sql",
   "sqlBaselineManifest": null,
